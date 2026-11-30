@@ -488,5 +488,51 @@ class PotetoShadowTests(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIs(self.last_row()["match_poteto"], False)
 
+
+class LeanOrderTieTests(Base):
+    """Paul 2026-11-30 audit Fix 4: order in structure. --card refuses bot_lean_ts >= jev_ts
+    (strict <), so the lint must flag a same-second tie too, and scorecard-append must refuse
+    one row carrying both timestamps (the bot's lean is its own earlier write)."""
+
+    def tie_batch(self, n=12):
+        rows = []
+        for i in range(n):
+            did = f"batch-tie-{i:02d}"
+            rows += [{"ts": TS, "bot": "Code Cole", "decision_id": did, "stage": "pending",
+                      "options": {"A": "go", "B": "hold"}, "bot_lean": "A", "bot_lean_ts": TS,
+                      "automatable_bot": "no", "gate_candidate": ""},
+                     {"ts": TS, "bot": "Code Cole", "decision_id": did, "stage": "jev",
+                      "jev_lean": "A", "jev_ts": TS, "jev_conf": 0.8, "automatable_jev": "no"}]
+        return rows
+
+    def test_same_second_ties_are_lean_order_findings(self):
+        self.write(self.tie_batch())
+        r = self.lint("--fail-any", "--json")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        codes = [f["code"] for f in json.loads(r.stdout)["findings"]]
+        self.assertEqual(codes.count("LEAN_ORDER"), 12, codes)
+
+    def test_strictly_earlier_bot_lean_still_passes(self):
+        self.write(good_decision())
+        self.assertEqual(self.lint("--fail-any").returncode, 0)
+
+    def test_append_refuses_one_row_with_both_timestamps(self):
+        self.write(good_decision())
+        before = self.read_bytes()
+        row = {"ts": TS2, "bot": "Code Cole", "decision_id": "cole-y-2026-11-24", "stage": "pending",
+               "options": {"A": "go", "B": "hold"}, "bot_lean": "A", "bot_lean_ts": TS,
+               "jev_lean": "A", "jev_ts": TS2, "automatable_bot": "no"}
+        r = self.append(json.dumps(row))
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("bot_lean_ts", r.stderr)
+        self.assertEqual(self.read_bytes(), before)
+
+    def test_append_still_takes_the_normal_separate_rows(self):
+        self.write([])
+        for row in good_decision():
+            r = self.append(json.dumps(row))
+            self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(self.read_text().splitlines()), 2)
+
 if __name__ == "__main__":
     unittest.main()

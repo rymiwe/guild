@@ -11,6 +11,8 @@ flock on LOG.lock. LOG is --file, else $SCORECARD_FILE or its alias
 $HITL_SCORECARD_LOG, else the fleet default; both env vars set to different
 files exits 2 with the log untouched (same rule as lint-scorecard).
 Never rewrites old rows. No secrets in rows.
+A row carrying both bot_lean_ts and jev_ts is refused (exit 1): the bot's
+lean must be its own earlier row, before Jev is asked.
 
 match_poteto: a resolution row (one with ryan_pick) that has no match_poteto
 gets it filled under the lock: true when ryan_pick's letter equals the latest
@@ -51,6 +53,15 @@ def main(argv) -> int:
         print(f"scorecard-append: {err}; log unchanged", file=sys.stderr)
         return 2
     text = sys.stdin.read()
+    try:
+        probe = json.loads(text.strip())
+    except ValueError:
+        probe = None
+    if isinstance(probe, dict) and probe.get("bot_lean_ts") is not None and probe.get("jev_ts") is not None:
+        sys.stderr.write("bad scorecard row: LEAN_ORDER: one row carries both bot_lean_ts and jev_ts; "
+                         "write the bot's lean as its own earlier row, then the Jev row\n")
+        sys.stderr.write("scorecard-append: refused; log unchanged\n")
+        return 1
     chk = subprocess.run([sys.executable, LINT, "--check"], input=text,
                          capture_output=True, text=True)
     if chk.returncode != 0:

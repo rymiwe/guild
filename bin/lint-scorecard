@@ -34,7 +34,8 @@ unavailable, and rule needs auto_kind gate-row, check or policy plus auto_rule.
 On any row, auto_state (if present) uses that set and match_poteto is a bool.
 Decision codes (a decision is any decision_id with an `options` or
 `bot_lean` row): NO_BOT_LEAN, NO_BOT_LEAN_TS, NO_JEV_LEAN, NO_JEV_TS,
-LEAN_ORDER (bot_lean_ts later than jev_ts).
+LEAN_ORDER (bot_lean_ts not earlier than jev_ts: a same-second tie counts,
+matching decision-options --card's strict bot_lean_ts < jev_ts).
 """
 from __future__ import annotations
 
@@ -197,8 +198,9 @@ def decision_problems(rows: list[dict]) -> list[tuple[str, str]]:
         out.append(("NO_JEV_TS", "jev_lean has no jev_ts"))
     b = [t for t in (parse_ts(r.get("bot_lean_ts")) for r in rows) if t]
     j = [t for t in (parse_ts(r.get("jev_ts")) for r in rows) if t]
-    if b and j and min(b) > min(j):
-        out.append(("LEAN_ORDER", f"bot_lean_ts {min(b).isoformat()} is after jev_ts {min(j).isoformat()}"))
+    if b and j and min(b) >= min(j):
+        rel = "the same as" if min(b) == min(j) else "after"
+        out.append(("LEAN_ORDER", f"bot_lean_ts {min(b).isoformat()} is {rel} jev_ts {min(j).isoformat()}"))
     return out
 
 
