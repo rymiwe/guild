@@ -534,5 +534,40 @@ class LeanOrderTieTests(Base):
             self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len(self.read_text().splitlines()), 2)
 
+class CorrectionTestLinesTests(Base):
+    """Paul 2026-11-30 re-audit fix B: a correction's test_lines must be a non-empty list of
+    positive ints (no bools, no strings), so scorecard-append can't write a fail-open list."""
+
+    def correction(self, lines):
+        return {"ts": TS2, "bot": "Code Cole", "decision_id": "cole-x-2026-11-24", "stage": "correction",
+                "test": True, "test_lines": lines, "notes": "test: fixture proof runs"}
+
+    def check(self, row):
+        return subprocess.run([sys.executable, LINT, "--check"], input=json.dumps(row), env=self.env,
+                              capture_output=True, text=True)
+
+    def test_check_refuses_bad_test_lines(self):
+        for bad in (["3"], [], [0], [True], [-1], [1.0], "1502", None, [1502, "x"]):
+            r = self.check(self.correction(bad))
+            self.assertEqual(r.returncode, 1, f"{bad!r} accepted: {r.stderr}")
+            self.assertIn("TEST_LINES", r.stderr)
+
+    def test_check_accepts_positive_int_lists(self):
+        for good in ([1502], [1502, 1503, 1504, 1505, 1506, 1507], [1508]):
+            r = self.check(self.correction(good))
+            self.assertEqual(r.returncode, 0, f"{good!r} refused: {r.stderr}")
+
+    def test_append_refuses_bad_test_lines_and_leaves_log(self):
+        self.write(good_decision())
+        before = self.read_bytes()
+        r = self.append(json.dumps(self.correction(["3"])))
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(self.read_bytes(), before)
+
+    def test_correction_without_test_lines_is_unaffected(self):
+        row = self.correction(None)
+        del row["test_lines"]
+        self.assertEqual(self.check(row).returncode, 0)
+
 if __name__ == "__main__":
     unittest.main()

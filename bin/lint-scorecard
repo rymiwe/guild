@@ -26,7 +26,9 @@ The baseline counts non-empty rows, the same rows the lint counts.
 Rules come from skill jev-hitl-triage (Steps 2-4 and the Scorecard section).
 Exit 2 on usage error or missing file.
 
-Row codes:      JSON, TS, BOT, DECISION_ID, AUTOMATABLE, JEV_REASON, POTETO
+Row codes:      JSON, TS, BOT, DECISION_ID, AUTOMATABLE, JEV_REASON, POTETO, TEST_LINES
+TEST_LINES (stage correction rows that carry test_lines): a non-empty list of
+positive whole line numbers; strings, bools, zero and empty lists are refused.
 POTETO (stage poteto-shadow rows, from poteto-judge): poteto_rubric is set;
 poteto_lean is one option letter (with poteto_principle), null (no lean) or
 "unavailable" (with poteto_reason); auto_state is rule, assist, human or
@@ -150,6 +152,12 @@ def row_problems(row, names: set[str]) -> list[tuple[str, str]]:
     if row.get("jev_lean") == "unavailable" and not row.get("jev_reason"):
         out.append(("JEV_REASON", "jev_lean=unavailable needs jev_reason in the same row"))
     out.extend(("POTETO", why) for why in poteto_problems(row))
+    if row.get("stage") == "correction" and "test_lines" in row:
+        tl = row["test_lines"]
+        if not (isinstance(tl, list) and tl and all(
+                isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in tl)):
+            out.append(("TEST_LINES", f"test_lines={tl!r} must be a non-empty list of positive "
+                                      "whole line numbers (no strings, bools or zero)"))
     return out
 
 
