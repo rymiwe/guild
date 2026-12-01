@@ -136,6 +136,8 @@ def blind_packet(did: str, path: str | None = None) -> dict:
                 continue
             if r.get("stage") in POST_CARD or "ryan_pick" in r:
                 break
+            if r.get("stage") == "correction":
+                continue  # corrections never relabel a decision (Paul 2026-11-30 re-audit fix C)
             for k in PACKET_KEYS:
                 if k in r:
                     merged[k] = r[k]

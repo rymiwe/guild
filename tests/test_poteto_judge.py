@@ -118,6 +118,26 @@ class T(unittest.TestCase):
         self.assertEqual(after.count("\n"), len(ROWS))
 
 
+class CorrectionRows(unittest.TestCase):
+    """Paul 2026-11-30 re-audit fix C: corrections never relabel a decision; the packet is the
+    bot's own pre-card context, so blind_packet skips stage=correction rows."""
+
+    def test_blind_packet_skips_correction_rows(self):
+        d = tempfile.mkdtemp()
+        log = os.path.join(d, "log.jsonl")
+        rows = [{"ts": "2026-11-20T12:45:03-08:00", "bot": "Fleet Scout", "decision_id": "d2", "stage": "readout",
+                 "options": {"A": "Weekly", "B": "Try once"}, "notes": "shadow readout idea"},
+                {"ts": "2026-11-20T12:50:00-08:00", "bot": "Code Cole", "decision_id": "d2", "stage": "correction",
+                 "test": True, "test_lines": [1], "notes": "test: proof runs"}]
+        with open(log, "w") as f:
+            for r in rows:
+                f.write(json.dumps(r) + "\n")
+        mod = load(TOOL, "poteto_judge_corr")
+        packet = mod.blind_packet("d2", log)
+        self.assertEqual((packet.get("bot"), packet.get("notes")), ("Fleet Scout", "shadow readout idea"))
+        self.assertEqual(packet.get("options"), {"A": "Weekly", "B": "Try once"})
+
+
 RULE = ('{"lean": "A", "principle": "Build the Lever", "why": "x", "conf": 0.8, "automate": "rule", '
         '"rule_kind": "check", "rule": "Hide restored rows that pair 1:1 by date and amount after a CSV backup", '
         '"automate_why": "same pattern each restore"}')
