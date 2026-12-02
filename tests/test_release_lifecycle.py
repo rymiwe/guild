@@ -20,21 +20,9 @@ GUILD_RELEASE_BIN = ROOT / "bin" / "guild-release"
 PINS_FILE = ROOT / "tests" / "member-pins.json"
 REAL_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
 
-GUARDED_HOST_PATHS = (
-    REAL_HOME / ".local" / "bin",
-    REAL_HOME / ".claude" / "hooks",
-    REAL_HOME / ".claude" / "skills",
-    REAL_HOME / ".config" / "systemd" / "user",
-    REAL_HOME / ".config" / "work-account",
-)
-
-# Reuse synthetic gh + commit-lint definitions from the Step 1 contract test.
+# Reuse synthetic gh + commit-lint definitions and the host-path guard from the Step 1 contract test.
 sys.path.insert(0, str(ROOT / "tests"))
 import test_pr_gate_contract as step1  # noqa: E402
-
-
-def snapshot_guarded() -> dict[str, dict[str, tuple[int, int, int, int, int]]]:
-    return {str(p): step1.snapshot_tree(p) for p in GUARDED_HOST_PATHS}
 
 
 def find_system_git() -> str:
@@ -46,7 +34,7 @@ def build_clean_path(*extra_dirs: Path) -> str:
 
 
 class ReleaseLifecycleTest(unittest.TestCase):
-    host_before: dict[str, dict[str, tuple[int, int, int, int, int]]]
+    host_before: dict[str, tuple[int, ...]]
     tmp_ctx: tempfile.TemporaryDirectory[str]
     tmp: Path
     sources_dir: Path
@@ -66,7 +54,7 @@ class ReleaseLifecycleTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.host_before = snapshot_guarded()
+        cls.host_before = step1.snapshot_guarded()
         cls.tmp_ctx = tempfile.TemporaryDirectory(prefix="guild-step2-")
         cls.tmp = Path(cls.tmp_ctx.name).resolve()
         cls.system_git = find_system_git()
@@ -309,10 +297,8 @@ class ReleaseLifecycleTest(unittest.TestCase):
     @classmethod
     def tearDownClass(cls) -> None:
         try:
-            host_after = snapshot_guarded()
-            if host_after != cls.host_before:
-                changed = sorted({path for root in host_after for path, _ in
-                                  set(cls.host_before[root].items()) ^ set(host_after[root].items())})
+            changed = step1.host_changes(cls.host_before, step1.snapshot_guarded(), cls.tmp)
+            if changed:
                 raise AssertionError(f"Host installation paths changed during release lifecycle test: {changed[:10]}")
         finally:
             cls.tmp_ctx.cleanup()

@@ -22,7 +22,10 @@ With --auto (for systemd timers), it implies --apply, acquires an flock, closes
 any pin/* PR that conflicts or whose base main has moved past, merges an open
 pin/* PR whose head passed and otherwise skips while one is open, exits 0 while member checks are still pending,
 retries fetch errors quietly until the eighth in a row, and sends one
-`job-notify --send` ping per failure key.
+`job-notify --send` ping per failure key. A failed local-tests run on a member
+head or on the open pin PR head is such a failure, since guild-local-ci never
+reruns it: its ping names the run's log and the command that reruns it. Member
+heads are read only while no pin PR is open.
 """
 from __future__ import annotations
 
@@ -50,6 +53,7 @@ CHECKS_APPEAR_TRIES = int(os.environ.get("GUILD_PIN_CHECK_TRIES") or 60)
 CHECKS_APPEAR_SECONDS = 5
 TRANSIENT_LIMIT = 8
 LOCAL_CONTEXT = "local-tests"
+RED = {"failure", "error"}
 
 
 @dataclass
@@ -183,9 +187,12 @@ def plan(org: str, pins: dict[str, str], members: list[str]) -> list[Move]:
                              "--jq", "[.check_runs[] | {name, status, conclusion}]"))
         bad = [r for r in runs if r["status"] != "completed" or r["conclusion"] not in PASSED]
         if bad or not runs:
-            # A local pass stands in for CI only while Actions is off: with it on, the check runs decide.
-            if local_passed(f"{org}/{member}", new) and not actions_on(f"{org}/{member}"):
+            # A local run stands in for CI only while Actions is off: with it on, the check runs decide.
+            local = local_state(f"{org}/{member}", new)
+            if local == "success" and not actions_on(f"{org}/{member}"):
                 move.local = True
+            elif local in RED and not actions_on(f"{org}/{member}"):
+                move.blocked = red_run(member, new, local)
             else:
                 move.blocked = (", ".join(f"{r['name']} {r['conclusion'] or r['status']}" for r in bad)
                                 or "no check runs or local pass")
@@ -196,11 +203,20 @@ def plan(org: str, pins: dict[str, str], members: list[str]) -> list[Move]:
     return moves
 
 
-def local_passed(slug: str, sha: str) -> bool:
-    # The combined status holds the newest status per context, so a later failure replaces a pass.
-    state = sh("gh", "api", f"repos/{slug}/commits/{sha}/status", "--jq",
-               f'[.statuses[] | select(.context == "{LOCAL_CONTEXT}") | .state] | first // ""')
-    return state == "success"
+def local_state(slug: str, sha: str) -> str:
+    """The newest local-tests state on sha: success, failure or error once a run posted one, else ""."""
+    # The combined status holds the newest status per context, so a rerun's result replaces the one before it.
+    return sh("gh", "api", f"repos/{slug}/commits/{sha}/status", "--jq",
+              f'[.statuses[] | select(.context == "{LOCAL_CONTEXT}") | .state] | first // ""')
+
+
+def red_run(repo: str, sha: str, state: str) -> str:
+    """A failed local-tests run, with the log guild-local-ci kept of it and the command that reruns it."""
+    xdg = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+    log = Path(xdg) / "guild" / "local-ci" / f"{repo}-{sha[:12]}.log"
+    # Its own scope: inside a T3 agent's scope, quartermaster's job tests cannot reach the user bus.
+    return (f"local-tests {state}; log {log}; "
+            f"rerun: systemd-run --user --scope --quiet guild-exec guild bin/guild-local-ci {repo} {sha}")
 
 
 def report(org: str, moves: list[Move]) -> str:
@@ -228,10 +244,14 @@ def ci_passed(url: str, cwd: Path) -> bool | None:
     return subprocess.run(["gh", "pr", "checks", url, "--watch", "--fail-fast"], cwd=cwd).returncode == 0
 
 
-def pin_pr_passed(slug: str, url: str, head: str) -> bool:
-    """Whether the pin PR head passed: its CI workflow checks with Actions on, its own local-tests pass with it off."""
+def pin_pr_state(slug: str, url: str, head: str) -> str:
+    """The pin PR head's verdict: success, failure or error, or "" while it waits.
+
+    With Actions off, its own local-tests run decides. With Actions on, its CI workflow checks decide,
+    and anything short of a pass reads as waiting: the run that opened the PR pings a CI failure.
+    """
     if not actions_on(slug):
-        return local_passed(slug, head)
+        return local_state(slug, head)
     out = subprocess.run(["gh", "pr", "checks", url, "--json", "bucket,workflow"], cwd=ROOT,
                          capture_output=True, text=True)
     try:
@@ -239,8 +259,8 @@ def pin_pr_passed(slug: str, url: str, head: str) -> bool:
         ci = any(c["workflow"] for c in checks)
         buckets = {c["bucket"] for c in checks}
     except (json.JSONDecodeError, TypeError, KeyError):
-        return False
-    return ci and buckets <= {"pass", "skipping"}
+        return ""
+    return "success" if ci and buckets <= {"pass", "skipping"} else ""
 
 
 def apply(org: str, pins: dict[str, str], ready: list[Move], *, replace_orphan: bool = False) -> None:
@@ -335,12 +355,19 @@ def main(argv: list[str]) -> int:
                     existing.append(pr)
             if existing:
                 pr = existing[0]
-                if not pin_pr_passed(slug, str(pr["url"]), str(pr["headRefOid"])):
-                    print(f"guild-pin: open pin PR already exists: {pr['url']}")
+                url, head = str(pr["url"]), str(pr["headRefOid"])
+                state = pin_pr_state(slug, url, head)
+                if state in RED:
+                    msg = f"guild-pin: pin PR {url} blocked: {red_run(slug.split('/', 1)[1], head, state)}"
+                    print(msg, file=sys.stderr)
+                    notify_once(state_dir, f"pin-pr-{head[:12]}", msg)
+                    return 1
+                if state != "success":
+                    print(f"guild-pin: open pin PR already exists: {url}")
                     return 0
-                sh("gh", "pr", "merge", str(pr["url"]), "--merge", "--match-head-commit", str(pr["headRefOid"]))
+                sh("gh", "pr", "merge", url, "--merge", "--match-head-commit", head)
                 delete_remote_branch(str(pr["headRefName"]))
-                print(f"guild-pin: merged {pr['url']}")
+                print(f"guild-pin: merged {url}")
                 return 0
         moves = plan(org, pins, names or list(pins))
         if not moves:

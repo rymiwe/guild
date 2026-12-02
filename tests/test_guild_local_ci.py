@@ -61,9 +61,9 @@ class GuildLocalCiTest(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         return out.stdout
 
-    def run_ci(self, gh: dict) -> subprocess.CompletedProcess:
+    def run_ci(self, gh: dict, *args: str) -> subprocess.CompletedProcess:
         (self.tmp / "gh.json").write_text(json.dumps(gh))
-        return subprocess.run([str(self.repo / "bin" / "guild-local-ci")], cwd=self.tmp, env=self.env,
+        return subprocess.run([str(self.repo / "bin" / "guild-local-ci"), *args], cwd=self.tmp, env=self.env,
                               capture_output=True, text=True)
 
     def runs(self) -> list[str]:
@@ -118,6 +118,23 @@ class GuildLocalCiTest(unittest.TestCase):
         out = self.run_ci(gh)
         self.assertEqual(out.returncode, 1)
         self.assertEqual(len(self.runs()), 1, "a run went ahead without the Actions state")
+
+    def test_a_named_head_reruns_its_suite_although_it_has_a_local_status(self) -> None:
+        # guild-pin names this command when a run failed; a timer run leaves that head alone.
+        sha = "d" * 40
+        out = self.run_ci({}, "quartermaster", sha)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(len(self.runs()), 1, self.runs())
+        self.assertTrue(self.runs()[0].startswith(f"quartermaster {sha} -- bash "), self.runs()[0])
+        self.assertTrue(self.runs()[0].endswith(".github/workflows/tests.yml Run the test suite"), self.runs()[0])
+        log = self.tmp / "state" / "guild" / "local-ci" / f"quartermaster-{sha[:12]}.log"
+        self.assertEqual(log.read_text(), "ok\n")
+        self.assertIn(f"guild-local-ci: quartermaster ddddddd passed; log {log}", out.stdout)
+        for args in (("nosuchrepo", sha), ("quartermaster", sha[:7]), ("quartermaster",)):
+            out = self.run_ci({}, *args)
+            self.assertEqual(out.returncode, 2, out.stderr)
+            self.assertIn("usage: guild-local-ci [REPO SHA]", out.stderr)
+        self.assertEqual(len(self.runs()), 1, "a rejected rerun ran a suite")
 
 
 class CiStepTest(unittest.TestCase):
