@@ -699,16 +699,17 @@ class HostGuardTest(unittest.TestCase):
         self.addCleanup(tmp_ctx.cleanup)
         tmp = Path(tmp_ctx.name).resolve()
         # `home` stands for the real HOME; `test_tmp` for a test's own tree, where the code under test
-        # installed pr-gate, pr-lint and a council skill into a temporary HOME.
+        # installed pr-gate, pr-lint, threads-check and a council skill into a temporary HOME.
         self.home, self.test_tmp = tmp / "host-home", tmp / "test-tmp"
         self.bin = self.home / ".local" / "bin"
         self.bin.mkdir(parents=True)
-        for name, text in (("pr-lint", "host\n"), ("codex", "gate\n"), (".muse-update-checked-at", "1\n")):
+        for name, text in (("pr-lint", "host\n"), ("threads-check", "host\n"), ("codex", "gate\n"),
+                           (".muse-update-checked-at", "1\n")):
             (self.bin / name).write_text(text, encoding="utf-8")
         (self.bin / "claude").symlink_to("versions/1")
         installed = self.test_tmp / "home"
         (installed / ".local" / "bin").mkdir(parents=True)
-        for name in ("pr-gate", "pr-lint"):
+        for name in ("pr-gate", "pr-lint", "threads-check"):
             (installed / ".local" / "bin" / name).write_text("installed\n", encoding="utf-8")
         (installed / ".claude" / "skills" / "council").mkdir(parents=True)
         (installed / ".claude" / "skills" / "council" / "SKILL.md").write_text("skill\n", encoding="utf-8")
@@ -728,23 +729,24 @@ class HostGuardTest(unittest.TestCase):
         # On 2026-12-01 a file created and removed in ~/.local/bin mid-run failed the release lifecycle test.
         (self.bin / "tmp.1234").write_text("x", encoding="utf-8")
         (self.bin / "tmp.1234").unlink()
-        # Updaters swap their own links and stamps, and install new tools.
+        # Updaters swap their own links and stamps, and tools come and go.
         link = self.bin / "claude.new"
         link.symlink_to("versions/2")
         os.replace(link, self.bin / "claude")
         self.replace(self.bin / ".muse-update-checked-at", "2\n")
         (self.bin / "cursor-agent").write_text("tool\n", encoding="utf-8")
+        (self.bin / "codex").unlink()
         self.assertEqual(self.changes(), [])
 
     def test_writes_the_code_under_test_could_make_count(self) -> None:
         (self.bin / "pr-gate").write_text("leaked\n", encoding="utf-8")
         self.replace(self.bin / "pr-lint", "leaked\n")
-        (self.bin / "codex").unlink()
+        (self.bin / "threads-check").unlink()
         skill = self.home / ".claude" / "skills" / "council"
         skill.mkdir(parents=True)
         (skill / "SKILL.md").write_text("leaked\n", encoding="utf-8")
         self.assertEqual(self.changes(), sorted(str(p) for p in (
-            self.bin / "codex", self.bin / "pr-gate", self.bin / "pr-lint", skill, skill / "SKILL.md")))
+            self.bin / "pr-gate", self.bin / "pr-lint", self.bin / "threads-check", skill, skill / "SKILL.md")))
 
 
 if __name__ == "__main__":
