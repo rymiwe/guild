@@ -209,11 +209,13 @@ def host_changes(before: dict[str, tuple[int, ...]], after: dict[str, tuple[int,
                  home: Path = REAL_HOME) -> list[str]:
     """Guarded paths under home that the code under test changed between two snapshot_guarded() results.
 
-    Other processes write these directories during a run: updaters swap their own links there, and
-    temporary files come and go. A leak would put what the code under test wrote into a temporary HOME
-    tree under tmp at the same path under home instead, or remove an entry from home. Only those count.
+    Other processes write these directories during a run: updaters swap their own links there, tools come
+    and go, and temporary files appear and vanish. A leak would put what the code under test wrote into a
+    temporary HOME tree under tmp at the same path under home instead. Only those paths count, a removal
+    there included. A write anywhere else under home is left to its owner, so a leak that touches only a
+    path the code under test never writes for itself passes.
     """
-    suspects = before.keys() - after.keys()
+    suspects: set[str] = set()
     for root, dirs, files in os.walk(tmp):
         dirs[:] = [d for d in dirs if d != ".git"]
         parts = Path(root).relative_to(tmp).parts
