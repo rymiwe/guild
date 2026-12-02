@@ -12,6 +12,7 @@ import json
 import os
 import pwd
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -174,21 +175,26 @@ print("PASS subject")
 """
 
 
-def snapshot_tree(path: Path) -> dict[str, tuple[int, int, int, int, int]]:
-    snap: dict[str, tuple[int, int, int, int, int]] = {}
+def identity(path: Path) -> tuple[int, ...]:
+    st = path.lstat()
+    if stat.S_ISDIR(st.st_mode):
+        # Any file added to or removed from a directory moves its size and mtime; the entries themselves show it.
+        return (st.st_dev, st.st_ino, st.st_mode)
+    return (st.st_dev, st.st_ino, st.st_mode, st.st_size, st.st_mtime_ns)
+
+
+def snapshot_tree(path: Path) -> dict[str, tuple[int, ...]]:
+    snap: dict[str, tuple[int, ...]] = {}
     if not (path.exists() or path.is_symlink()):
         return snap
-    st = path.lstat()
-    snap[str(path)] = (st.st_dev, st.st_ino, st.st_mode, st.st_size, st.st_mtime_ns)
+    snap[str(path)] = identity(path)
     if path.is_dir() and not path.is_symlink():
         for root, dirs, files in os.walk(path, followlinks=False):
             if Path(root).parts[-2:] == (".claude", "skills"):
                 # Claude Code syncs org skills into skills/synced on its own schedule; no installer writes it.
                 dirs[:] = [d for d in dirs if d != "synced"]
             for entry in [*dirs, *files]:
-                full = Path(root) / entry
-                est = full.lstat()
-                snap[str(full)] = (est.st_dev, est.st_ino, est.st_mode, est.st_size, est.st_mtime_ns)
+                snap[str(Path(root) / entry)] = identity(Path(root) / entry)
     return snap
 
 
@@ -201,8 +207,22 @@ def snapshot_guarded(home: Path = REAL_HOME) -> dict[str, tuple[int, ...]]:
 
 def host_changes(before: dict[str, tuple[int, ...]], after: dict[str, tuple[int, ...]], tmp: Path,
                  home: Path = REAL_HOME) -> list[str]:
-    """Guarded host paths that differ between two snapshot_guarded() results."""
-    return sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p))
+    """Guarded paths under home that the code under test changed between two snapshot_guarded() results.
+
+    Other processes write these directories during a run: updaters swap their own links there, and
+    temporary files come and go. A leak would put what the code under test wrote into a temporary HOME
+    tree under tmp at the same path under home instead, or remove an entry from home. Only those count.
+    """
+    suspects = before.keys() - after.keys()
+    for root, dirs, files in os.walk(tmp):
+        dirs[:] = [d for d in dirs if d != ".git"]
+        parts = Path(root).relative_to(tmp).parts
+        # The tail of root from its first guarded subpath on: (.local, bin) in (home, .local, bin).
+        for i in range(len(parts)):
+            if any(parts[i:i + len(sub.parts)] == sub.parts for sub in GUARDED_SUBPATHS):
+                suspects |= {str(home.joinpath(*parts[i:], name)) for name in [*dirs, *files]}
+                break
+    return sorted(p for p in suspects if before.get(p) != after.get(p))
 
 
 def find_system_git() -> str:
