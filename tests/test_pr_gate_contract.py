@@ -22,12 +22,13 @@ ROOT = Path(__file__).resolve().parent.parent
 PINS_FILE = ROOT / "tests" / "member-pins.json"
 REAL_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
 
-GUARDED_HOST_PATHS = (
-    REAL_HOME / ".local" / "bin",
-    REAL_HOME / ".claude" / "hooks",
-    REAL_HOME / ".claude" / "skills",
-    REAL_HOME / ".config" / "systemd" / "user",
-    REAL_HOME / ".config" / "work-account",
+# Where an install writes, relative to a HOME. A test must leave these unchanged at the real HOME.
+GUARDED_SUBPATHS = (
+    Path(".local", "bin"),
+    Path(".claude", "hooks"),
+    Path(".claude", "skills"),
+    Path(".config", "systemd", "user"),
+    Path(".config", "work-account"),
 )
 
 STUB_GH = """#!/usr/bin/env python3
@@ -191,8 +192,17 @@ def snapshot_tree(path: Path) -> dict[str, tuple[int, int, int, int, int]]:
     return snap
 
 
-def snapshot_guarded() -> dict[str, dict[str, tuple[int, int, int, int, int]]]:
-    return {str(p): snapshot_tree(p) for p in GUARDED_HOST_PATHS}
+def snapshot_guarded(home: Path = REAL_HOME) -> dict[str, tuple[int, ...]]:
+    snap: dict[str, tuple[int, ...]] = {}
+    for sub in GUARDED_SUBPATHS:
+        snap.update(snapshot_tree(home / sub))
+    return snap
+
+
+def host_changes(before: dict[str, tuple[int, ...]], after: dict[str, tuple[int, ...]], tmp: Path,
+                 home: Path = REAL_HOME) -> list[str]:
+    """Guarded host paths that differ between two snapshot_guarded() results."""
+    return sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p))
 
 
 def find_system_git() -> str:
@@ -220,7 +230,7 @@ def build_clean_path(*extra_dirs: Path) -> str:
 
 class PrGateContractTest(unittest.TestCase):
     pins: dict[str, str]
-    host_before: dict[str, dict[str, tuple[int, int, int, int, int]]]
+    host_before: dict[str, tuple[int, ...]]
     tmp_ctx: tempfile.TemporaryDirectory[str]
     tmp: Path
     prefix: Path
@@ -453,9 +463,9 @@ class PrGateContractTest(unittest.TestCase):
     @classmethod
     def tearDownClass(cls) -> None:
         try:
-            host_after = snapshot_guarded()
-            if host_after != cls.host_before:
-                raise AssertionError("Host installation paths changed during contract test")
+            changed = host_changes(cls.host_before, snapshot_guarded(), cls.tmp)
+            if changed:
+                raise AssertionError(f"Host installation paths changed during contract test: {changed[:10]}")
         finally:
             cls.tmp_ctx.cleanup()
 
@@ -658,7 +668,63 @@ class PrGateContractTest(unittest.TestCase):
         self.assertIn("pr-gate ERROR (1 checks; not ready)", cp.stdout)
 
     def test_host_installs_never_modified(self) -> None:
-        self.assertEqual(snapshot_guarded(), self.host_before)
+        self.assertEqual(host_changes(self.host_before, snapshot_guarded(), self.tmp), [])
+
+
+class HostGuardTest(unittest.TestCase):
+    """The host-path guard counts what the code under test could write, never another process's writes."""
+
+    def setUp(self) -> None:
+        tmp_ctx = tempfile.TemporaryDirectory(prefix="guild-host-guard-")
+        self.addCleanup(tmp_ctx.cleanup)
+        tmp = Path(tmp_ctx.name).resolve()
+        # `home` stands for the real HOME; `test_tmp` for a test's own tree, where the code under test
+        # installed pr-gate, pr-lint and a council skill into a temporary HOME.
+        self.home, self.test_tmp = tmp / "host-home", tmp / "test-tmp"
+        self.bin = self.home / ".local" / "bin"
+        self.bin.mkdir(parents=True)
+        for name, text in (("pr-lint", "host\n"), ("codex", "gate\n"), (".muse-update-checked-at", "1\n")):
+            (self.bin / name).write_text(text, encoding="utf-8")
+        (self.bin / "claude").symlink_to("versions/1")
+        installed = self.test_tmp / "home"
+        (installed / ".local" / "bin").mkdir(parents=True)
+        for name in ("pr-gate", "pr-lint"):
+            (installed / ".local" / "bin" / name).write_text("installed\n", encoding="utf-8")
+        (installed / ".claude" / "skills" / "council").mkdir(parents=True)
+        (installed / ".claude" / "skills" / "council" / "SKILL.md").write_text("skill\n", encoding="utf-8")
+        # Creating or removing a file moves a directory's mtime only once the clock has moved past it.
+        os.utime(self.bin, ns=(0, 0))
+        self.before = snapshot_guarded(self.home)
+
+    def changes(self) -> list[str]:
+        return host_changes(self.before, snapshot_guarded(self.home), self.test_tmp, self.home)
+
+    def replace(self, path: Path, text: str) -> None:
+        new = path.with_name(path.name + ".new")
+        new.write_text(text, encoding="utf-8")
+        os.replace(new, path)
+
+    def test_writes_by_other_processes_do_not_count(self) -> None:
+        # On 2026-12-01 a file created and removed in ~/.local/bin mid-run failed the release lifecycle test.
+        (self.bin / "tmp.1234").write_text("x", encoding="utf-8")
+        (self.bin / "tmp.1234").unlink()
+        # Updaters swap their own links and stamps, and install new tools.
+        link = self.bin / "claude.new"
+        link.symlink_to("versions/2")
+        os.replace(link, self.bin / "claude")
+        self.replace(self.bin / ".muse-update-checked-at", "2\n")
+        (self.bin / "cursor-agent").write_text("tool\n", encoding="utf-8")
+        self.assertEqual(self.changes(), [])
+
+    def test_writes_the_code_under_test_could_make_count(self) -> None:
+        (self.bin / "pr-gate").write_text("leaked\n", encoding="utf-8")
+        self.replace(self.bin / "pr-lint", "leaked\n")
+        (self.bin / "codex").unlink()
+        skill = self.home / ".claude" / "skills" / "council"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("leaked\n", encoding="utf-8")
+        self.assertEqual(self.changes(), sorted(str(p) for p in (
+            self.bin / "codex", self.bin / "pr-gate", self.bin / "pr-lint", skill, skill / "SKILL.md")))
 
 
 if __name__ == "__main__":
