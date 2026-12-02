@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Run the suites GitHub Actions would run, on this machine, while Actions is off.
 
-usage: guild-local-ci
+usage: guild-local-ci [REPO SHA]
 
 For each repo in SUITES whose Actions is off, it finds the commits a deploy gate waits on that carry
 no local-tests status yet: a member's trunk head that differs from its Guild pin, and the head of each
 open pin/* PR in Guild. It runs that repo's suite on each, oldest gate first, through guild-local-pass,
-which posts the result on the exact commit. A failed run is not retried; guild-pin reports it, and a
-rerun of guild-local-pass by hand replaces it. Each run's output goes to
+which posts the result on the exact commit. A failed run is not retried: guild-pin pings once with its
+log and `guild-local-ci REPO SHA`, which reruns that suite on that full commit SHA whatever status it
+carries, after waiting for any run in progress. Each run's output goes to
 $XDG_STATE_HOME/guild/local-ci/<repo>-<sha12>.log. Exits 1 when any suite failed.
 """
 from __future__ import annotations
@@ -84,19 +85,20 @@ def waiting() -> list[tuple[str, str]]:
 
 
 def main(argv: list[str]) -> int:
-    if argv:
+    if argv and not (len(argv) == 2 and argv[0] in SUITES and re.fullmatch(r"[0-9a-f]{40}", argv[1])):
         print(__doc__.strip().splitlines()[2], file=sys.stderr)
         return 2
     state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "guild"
     state.mkdir(parents=True, exist_ok=True)
     with open(state / "local-ci.lock", "w", encoding="utf-8") as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            # A rerun by hand waits its turn; a timer run leaves the work to the run in progress.
+            fcntl.flock(lock, fcntl.LOCK_EX if argv else fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             print("guild-local-ci: another run is in progress", file=sys.stderr)
             return 0
         try:
-            todo = waiting()
+            todo = [(argv[0], argv[1])] if argv else waiting()
         except RuntimeError as exc:
             print(exc, file=sys.stderr)
             return 1
