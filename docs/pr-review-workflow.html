@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guild PR Review</title>
+<style>
+  :root {
+    --parchment: #efe4c8;
+    --paper: #faf5e8;
+    --rule: #d8c79c;
+    --ink: #1d1a16;
+    --muted: #5a4f42;
+    --gold: #b8892f;
+    --bopeep: #3d6b3a;
+    --bridgekeeper: #2d5a8a;
+    --conclave: #5b3a7a;
+    --quartermaster: #a8322d;
+    --thresher: #b5602a;
+    --orderly: #b8892f;
+    --guild: #1d1a16;
+    --github: #6e6558;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  .crest { display:inline-block; flex:0 0 auto; background:center/contain no-repeat; vertical-align:middle; }
+  .crest.orderly { background-image:url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHhtbG5zOnhsaW5rPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5L3hsaW5rIiB2aWV3Qm94PSIwIDAgMTIwIDEyNCIgd2lkdGg9IjE2MCIgaGVpZ2h0PSIxNjUiPgo8dGl0bGU+b3JkZXJseTwvdGl0bGU+CjxkZWZzPgogICAgPGZpbHRlciBpZD0id29iYmxlIiB4PSItNSUiIHk9Ii01JSIgd2lkdGg9IjExMCUiIGhlaWdodD0iMTEwJSI+CiAgICAgIDxmZVR1cmJ1bGVuY2UgdHlwZT0iZnJhY3RhbE5vaXNlIiBiYXNlRnJlcXVlbmN5PSIwLjAzNSIgbnVtT2N0YXZlcz0iMiIgc2VlZD0iNyIgcmVzdWx0PSJuIi8+CiAgICAgIDxmZURpc3BsYWNlbWVudE1hcCBpbj0iU291cmNlR3JhcGhpYyIgaW4yPSJuIiBzY2FsZT0iMy4yIi8+CiAgICA8L2ZpbHRlcj4KICAgIDxwYXR0ZXJuIGlkPSJoYXRjaCIgd2lkdGg9IjYiIGhlaWdodD0iNiIgcGF0dGVyblVuaXRzPSJ1c2VyU3BhY2VPblVzZSIgcGF0dGVyblRyYW5zZm9ybT0icm90YXRlKDQ1KSI+CiAgICAgIDxyZWN0IHdpZHRoPSI2IiBoZWlnaHQ9IjYiIGZpbGw9Im5vbmUiLz4KICAgICAgPGxpbmUgeDE9IjAiIHkxPSIwIiB4Mj0iMCIgeTI9IjYiIHN0cm9rZT0iIzFkMWExNiIgc3Ryb2tlLXdpZHRoPSIxLjYiIG9wYWNpdHk9Ii41NSIvPgogICAgPC9wYXR0ZXJuPgogICAgPHBhdGggaWQ9InNoaWVsZFBhdGgiIGQ9Ik0xOCAxNCBDNDAgMTAgODAgMTAgMTAyIDE0IEwxMDIgNTggQzEwMiA4NiA4NCAxMDIgNjAgMTE0IEMzNiAxMDIgMTggODYgMTggNTggWiIvPgogIDwvZGVmcz4KICAgIDxnIGZpbHRlcj0idXJsKCN3b2JibGUpIiBzdHJva2U9IiMxZDFhMTYiIHN0cm9rZS13aWR0aD0iNC41IiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBzdHJva2UtbGluZWNhcD0icm91bmQiPgogICAgICA8dXNlIHhsaW5rOmhyZWY9IiNzaGllbGRQYXRoIiBmaWxsPSIjMWQxYTE2Ii8+CiAgICAgIDx1c2UgeGxpbms6aHJlZj0iI3NoaWVsZFBhdGgiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2I4ODkyZiIgc3Ryb2tlLXdpZHRoPSIzIiB0cmFuc2Zvcm09InRyYW5zbGF0ZSg2MCA2Mikgc2NhbGUoLjkpIHRyYW5zbGF0ZSgtNjAgLTYyKSIvPgogICAgICA8cGF0aCBkPSJNNTQgMzAgQzU0IDIyIDY2IDIyIDY2IDMwIiBmaWxsPSJub25lIiBzdHJva2U9IiNiODg5MmYiIHN0cm9rZS13aWR0aD0iNSIvPgogICAgICA8cGF0aCBkPSJNNjAgMzAgQzQ2IDMwIDQyIDQ0IDQyIDU4IEM0MiA3MCAzNiA3NCAzMyA4MiBIODcgQzg0IDc0IDc4IDcwIDc4IDU4IEM3OCA0NCA3NCAzMCA2MCAzMCBaIiBmaWxsPSIjYjg4OTJmIiBzdHJva2U9IiNlZmU0YzgiIHN0cm9rZS13aWR0aD0iMy41Ii8+CiAgICAgIDxwYXRoIGQ9Ik01MCA0MiBDNDcgNDggNDcgNTYgNDcgNjIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2VmZTRjOCIgc3Ryb2tlLXdpZHRoPSIzIi8+CiAgICAgIDxjaXJjbGUgY3g9IjYwIiBjeT0iODkiIHI9IjYiIGZpbGw9IiNiODg5MmYiIHN0cm9rZT0iI2VmZTRjOCIgc3Ryb2tlLXdpZHRoPSIzIi8+CiAgICAgIDxwYXRoIGQ9Ik0zMSA1MCBsLTcgLTUgTTMwIDYyIGwtOCAwIE04OSA1MCBsNyAtNSBNOTAgNjIgbDggMCIgc3Ryb2tlPSIjZWZlNGM4IiBzdHJva2Utd2lkdGg9IjMuNSIvPgogICAgPC9nPgogIDwvc3ZnPgo="); }
+  .crest.bopeep { background-image:url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHhtbG5zOnhsaW5rPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5L3hsaW5rIiB2aWV3Qm94PSIwIDAgMTIwIDEyNCIgd2lkdGg9IjE2MCIgaGVpZ2h0PSIxNjUiPgo8dGl0bGU+Ym9wZWVwPC90aXRsZT4KPGRlZnM+CiAgICA8ZmlsdGVyIGlkPSJ3b2JibGUiIHg9Ii01JSIgeT0iLTUlIiB3aWR0aD0iMTEwJSIgaGVpZ2h0PSIxMTAlIj4KICAgICAgPGZlVHVyYnVsZW5jZSB0eXBlPSJmcmFjdGFsTm9pc2UiIGJhc2VGcmVxdWVuY3k9IjAuMDM1IiBudW1PY3RhdmVzPSIyIiBzZWVkPSI3IiByZXN1bHQ9Im4iLz4KICAgICAgPGZlRGlzcGxhY2VtZW50TWFwIGluPSJTb3VyY2VHcmFwaGljIiBpbjI9Im4iIHNjYWxlPSIzLjIiLz4KICAgIDwvZmlsdGVyPgogICAgPHBhdHRlcm4gaWQ9ImhhdGNoIiB3aWR0aD0iNiIgaGVpZ2h0PSI2IiBwYXR0ZXJuVW5pdHM9InVzZXJTcGFjZU9uVXNlIiBwYXR0ZXJuVHJhbnNmb3JtPSJyb3RhdGUoNDUpIj4KICAgICAgPHJlY3Qgd2lkdGg9IjYiIGhlaWdodD0iNiIgZmlsbD0ibm9uZSIvPgogICAgICA8bGluZSB4MT0iMCIgeTE9IjAiIHgyPSIwIiB5Mj0iNiIgc3Ryb2tlPSIjMWQxYTE2IiBzdHJva2Utd2lkdGg9IjEuNiIgb3BhY2l0eT0iLjU1Ii8+CiAgICA8L3BhdHRlcm4+CiAgICA8cGF0aCBpZD0ic2hpZWxkUGF0aCIgZD0iTTE4IDE0IEM0MCAxMCA4MCAxMCAxMDIgMTQgTDEwMiA1OCBDMTAyIDg2IDg0IDEwMiA2MCAxMTQgQzM2IDEwMiAxOCA4NiAxOCA1OCBaIi8+CiAgPC9kZWZzPgogICAgPGcgZmlsdGVyPSJ1cmwoI3dvYmJsZSkiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCI+CiAgICAgIDx1c2UgeGxpbms6aHJlZj0iI3NoaWVsZFBhdGgiIGZpbGw9IiMzZDZiM2EiIHN0cm9rZT0iIzFkMWExNiIgc3Ryb2tlLXdpZHRoPSI0LjUiLz4KICAgICAgPHBhdGggZD0iTTYwIDExNCBDODQgMTAyIDEwMiA4NiAxMDIgNTggTDEwMiAxNCBMODAgMTIgTDgwIDEwMCBaIiBmaWxsPSJ1cmwoI2hhdGNoKSIvPgogICAgICA8dXNlIHhsaW5rOmhyZWY9IiNzaGllbGRQYXRoIiBmaWxsPSJub25lIiBzdHJva2U9IiMxZDFhMTYiIHN0cm9rZS13aWR0aD0iNC41Ii8+CiAgICAgIDxwYXRoIGQ9Ik02OCAxMDAgTDY4IDQ2IEM2OCAyNCA0MiAyMCAzOCAzNiBDMzUgNDYgNDYgNTIgNTIgNDQiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzFkMWExNiIgc3Ryb2tlLXdpZHRoPSIxMyIvPgogICAgICA8cGF0aCBkPSJNNjggMTAwIEw2OCA0NiBDNjggMjQgNDIgMjAgMzggMzYgQzM1IDQ2IDQ2IDUyIDUyIDQ0IiBmaWxsPSJub25lIiBzdHJva2U9IiNlZmU0YzgiIHN0cm9rZS13aWR0aD0iNS41Ii8+CiAgICAgIDxnIHN0cm9rZT0iIzFkMWExNiIgc3Ryb2tlLXdpZHRoPSIzLjUiPgogICAgICAgIDxwYXRoIGQ9Ik02OCA1OCBMNTQgNTAgTDU2IDY2IFoiIGZpbGw9IiNhODMyMmQiLz4KICAgICAgICA8cGF0aCBkPSJNNjggNTggTDgyIDUwIEw4MCA2NiBaIiBmaWxsPSIjYTgzMjJkIi8+CiAgICAgICAgPHBhdGggZD0iTTY2IDYwIEw1OCA4MCBNNzAgNjAgTDc4IDgyIiBmaWxsPSJub25lIi8+CiAgICAgICAgPGNpcmNsZSBjeD0iNjgiIGN5PSI1OCIgcj0iNCIgZmlsbD0iI2I4ODkyZiIvPgogICAgICA8L2c+CiAgICA8L2c+CiAgPC9zdmc+Cg=="); }
+  .crest.bridgekeeper { background-image:url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHhtbG5zOnhsaW5rPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5L3hsaW5rIiB2aWV3Qm94PSIwIDAgMTIwIDEyNCIgd2lkdGg9IjE2MCIgaGVpZ2h0PSIxNjUiPgo8dGl0bGU+YnJpZGdla2VlcGVyPC90aXRsZT4KPGRlZnM+CiAgICA8ZmlsdGVyIGlkPSJ3b2JibGUiIHg9Ii01JSIgeT0iLTUlIiB3aWR0aD0iMTEwJSIgaGVpZ2h0PSIxMTAlIj4KICAgICAgPGZlVHVyYnVsZW5jZSB0eXBlPSJmcmFjdGFsTm9pc2UiIGJhc2VGcmVxdWVuY3k9IjAuMDM1IiBudW1PY3RhdmVzPSIyIiBzZWVkPSI3IiByZXN1bHQ9Im4iLz4KICAgICAgPGZlRGlzcGxhY2VtZW50TWFwIGluPSJTb3VyY2VHcmFwaGljIiBpbjI9Im4iIHNjYWxlPSIzLjIiLz4KICAgIDwvZmlsdGVyPgogICAgPHBhdHRlcm4gaWQ9ImhhdGNoIiB3aWR0aD0iNiIgaGVpZ2h0PSI2IiBwYXR0ZXJuVW5pdHM9InVzZXJTcGFjZU9uVXNlIiBwYXR0ZXJuVHJhbnNmb3JtPSJyb3RhdGUoNDUpIj4KICAgICAgPHJlY3Qgd2lkdGg9IjYiIGhlaWdodD0iNiIgZmlsbD0ibm9uZSIvPgogICAgICA8bGluZSB4MT0iMCIgeTE9IjAiIHgyPSIwIiB5Mj0iNiIgc3Ryb2tlPSIjMWQxYTE2IiBzdHJva2Utd2lkdGg9IjEuNiIgb3BhY2l0eT0iLjU1Ii8+CiAgICA8L3BhdHRlcm4+CiAgICA8cGF0aCBpZD0ic2hpZWxkUGF0aCIgZD0iTTE4IDE0IEM0MCAxMCA4MCAxMCAxMDIgMTQgTDEwMiA1OCBDMTAyIDg2IDg0IDEwMiA2MCAxMTQgQzM2IDEwMiAxOCA4NiAxOCA1OCBaIi8+CiAgPC9kZWZzPgogICAgPGcgZmlsdGVyPSJ1cmwoI3dvYmJsZSkiIHN0cm9rZT0iIzFkMWExNiIgc3Ryb2tlLXdpZHRoPSI0LjUiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCI+CiAgICAgIDx1c2UgeGxpbms6aHJlZj0iI3NoaWVsZFBhdGgiIGZpbGw9IiMyZDVhOGEiLz4KICAgICAgPHBhdGggZD0iTTYwIDExNCBDODQgMTAyIDEwMiA4NiAxMDIgNTggTDEwMiAxNCBMODAgMTIgTDgwIDEwMCBaIiBmaWxsPSJ1cmwoI2hhdGNoKSIgc3Ryb2tlPSJub25lIi8+CiAgICAgIDx1c2UgeGxpbms6aHJlZj0iI3NoaWVsZFBhdGgiIGZpbGw9Im5vbmUiLz4KICAgICAgPGNpcmNsZSBjeD0iNjAiIGN5PSIyNCIgcj0iNiIgZmlsbD0ibm9uZSIvPgogICAgICA8cGF0aCBkPSJNNDYgNDAgTDUwIDMxIEg3MCBMNzQgNDAgWiIgZmlsbD0iI2VmZTRjOCIvPgogICAgICA8cmVjdCB4PSI0NSIgeT0iNDAiIHdpZHRoPSIzMCIgaGVpZ2h0PSIzOCIgcng9IjIiIGZpbGw9IiNlZmU0YzgiLz4KICAgICAgPHBhdGggZD0iTTYwIDQ2IEM2NyA1NSA2NiA2MiA2MCA2OCBDNTQgNjIgNTMgNTUgNjAgNDYgWiIgZmlsbD0iI2I4ODkyZiIgc3Ryb2tlLXdpZHRoPSIzLjUiLz4KICAgICAgPHBhdGggZD0iTTYwIDU4IEM2MiA2MSA2MiA2NCA2MCA2NiBDNTggNjQgNTggNjEgNjAgNTggWiIgZmlsbD0iI2E4MzIyZCIgc3Ryb2tlPSJub25lIi8+CiAgICAgIDxsaW5lIHgxPSI1MiIgeTE9IjQwIiB4Mj0iNTIiIHkyPSI3OCIgc3Ryb2tlLXdpZHRoPSIzIi8+PGxpbmUgeDE9IjY4IiB5MT0iNDAiIHgyPSI2OCIgeTI9Ijc4IiBzdHJva2Utd2lkdGg9IjMiLz4KICAgICAgPHJlY3QgeD0iNDIiIHk9Ijc4IiB3aWR0aD0iMzYiIGhlaWdodD0iOCIgcng9IjIiIGZpbGw9IiNlZmU0YzgiLz4KICAgICAgPHBhdGggZD0iTTM2IDU0IGwtOCAtMiBNMzYgNjQgbC05IDIgTTg0IDU0IGw4IC0yIE04NCA2NCBsOSAyIiBzdHJva2U9IiNiODg5MmYiIHN0cm9rZS13aWR0aD0iMy41Ii8+CiAgICA8L2c+CiAgPC9zdmc+Cg=="); }
+  .crest.quartermaster { background-image:url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHhtbG5zOnhsaW5rPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5L3hsaW5rIiB2aWV3Qm94PSIwIDAgMTIwIDEyNCIgd2lkdGg9IjE2MCIgaGVpZ2h0PSIxNjUiPgo8dGl0bGU+cXVhcnRlcm1hc3RlcjwvdGl0bGU+CjxkZWZzPgogICAgPGZpbHRlciBpZD0id29iYmxlIiB4PSItNSUiIHk9Ii01JSIgd2lkdGg9IjExMCUiIGhlaWdodD0iMTEwJSI+CiAgICAgIDxmZVR1cmJ1bGVuY2UgdHlwZT0iZnJhY3RhbE5vaXNlIiBiYXNlRnJlcXVlbmN5PSIwLjAzNSIgbnVtT2N0YXZlcz0iMiIgc2VlZD0iNyIgcmVzdWx0PSJuIi8+CiAgICAgIDxmZURpc3BsYWNlbWVudE1hcCBpbj0iU291cmNlR3JhcGhpYyIgaW4yPSJuIiBzY2FsZT0iMy4yIi8+CiAgICA8L2ZpbHRlcj4KICAgIDxwYXR0ZXJuIGlkPSJoYXRjaCIgd2lkdGg9IjYiIGhlaWdodD0iNiIgcGF0dGVyblVuaXRzPSJ1c2VyU3BhY2VPblVzZSIgcGF0dGVyblRyYW5zZm9ybT0icm90YXRlKDQ1KSI+CiAgICAgIDxyZWN0IHdpZHRoPSI2IiBoZWlnaHQ9IjYiIGZpbGw9Im5vbmUiLz4KICAgICAgPGxpbmUgeDE9IjAiIHkxPSIwIiB4Mj0iMCIgeTI9IjYiIHN0cm9rZT0iIzFkMWExNiIgc3Ryb2tlLXdpZHRoPSIxLjYiIG9wYWNpdHk9Ii41NSIvPgogICAgPC9wYXR0ZXJuPgogICAgPHBhdGggaWQ9InNoaWVsZFBhdGgiIGQ9Ik0xOCAxNCBDNDAgMTAgODAgMTAgMTAyIDE0IEwxMDIgNTggQzEwMiA4NiA4NCAxMDIgNjAgMTE0IEMzNiAxMDIgMTggODYgMTggNTggWiIvPgogIDwvZGVmcz4KICAgIDxnIGZpbHRlcj0idXJsKCN3b2JibGUpIiBzdHJva2U9IiMxZDFhMTYiIHN0cm9rZS13aWR0aD0iNC41IiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBzdHJva2UtbGluZWNhcD0icm91bmQiPgogICAgICA8dXNlIHhsaW5rOmhyZWY9IiNzaGllbGRQYXRoIiBmaWxsPSIjYTgzMjJkIi8+CiAgICAgIDxwYXRoIGQ9Ik02MCAxMTQgQzg0IDEwMiAxMDIgODYgMTAyIDU4IEwxMDIgMTQgTDgwIDEyIEw4MCAxMDAgWiIgZmlsbD0idXJsKCNoYXRjaCkiIHN0cm9rZT0ibm9uZSIvPgogICAgICA8dXNlIHhsaW5rOmhyZWY9IiNzaGllbGRQYXRoIiBmaWxsPSJub25lIi8+CiAgICAgIDxyZWN0IHg9IjMyIiB5PSIzMCIgd2lkdGg9IjU2IiBoZWlnaHQ9IjUyIiByeD0iMyIgZmlsbD0iI2VmZTRjOCIvPgogICAgICA8bGluZSB4MT0iMzQiIHkxPSI0NCIgeDI9Ijg2IiB5Mj0iNDQiLz48bGluZSB4MT0iMzQiIHkxPSI1NiIgeDI9Ijg2IiB5Mj0iNTYiLz48bGluZSB4MT0iMzQiIHkxPSI2OCIgeDI9Ijg2IiB5Mj0iNjgiLz4KICAgICAgPGcgZmlsbD0iI2I4ODkyZiIgc3Ryb2tlLXdpZHRoPSIzIj4KICAgICAgICA8Y2lyY2xlIGN4PSI0MiIgY3k9IjQ0IiByPSI1Ii8+PGNpcmNsZSBjeD0iNTIiIGN5PSI0NCIgcj0iNSIvPjxjaXJjbGUgY3g9Ijc2IiBjeT0iNDQiIHI9IjUiLz4KICAgICAgICA8Y2lyY2xlIGN4PSI0MiIgY3k9IjU2IiByPSI1Ii8+PGNpcmNsZSBjeD0iNjYiIGN5PSI1NiIgcj0iNSIvPjxjaXJjbGUgY3g9Ijc2IiBjeT0iNTYiIHI9IjUiLz4KICAgICAgICA8Y2lyY2xlIGN4PSI0MiIgY3k9IjY4IiByPSI1Ii8+PGNpcmNsZSBjeD0iNTIiIGN5PSI2OCIgcj0iNSIvPjxjaXJjbGUgY3g9IjYyIiBjeT0iNjgiIHI9IjUiLz4KICAgICAgPC9nPgogICAgICA8bGluZSB4MT0iMzYiIHkxPSI4MiIgeDI9IjMyIiB5Mj0iOTQiLz48bGluZSB4MT0iODQiIHkxPSI4MiIgeDI9Ijg4IiB5Mj0iOTQiLz4KICAgIDwvZz4KICA8L3N2Zz4K"); }
+  .crest.conclave { background-image:url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHhtbG5zOnhsaW5rPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5L3hsaW5rIiB2aWV3Qm94PSIwIDAgMTIwIDEyNCIgd2lkdGg9IjE2MCIgaGVpZ2h0PSIxNjUiPgo8dGl0bGU+Y29uY2xhdmU8L3RpdGxlPgo8ZGVmcz4KICAgIDxmaWx0ZXIgaWQ9IndvYmJsZSIgeD0iLTUlIiB5PSItNSUiIHdpZHRoPSIxMTAlIiBoZWlnaHQ9IjExMCUiPgogICAgICA8ZmVUdXJidWxlbmNlIHR5cGU9ImZyYWN0YWxOb2lzZSIgYmFzZUZyZXF1ZW5jeT0iMC4wMzUiIG51bU9jdGF2ZXM9IjIiIHNlZWQ9IjciIHJlc3VsdD0ibiIvPgogICAgICA8ZmVEaXNwbGFjZW1lbnRNYXAgaW49IlNvdXJjZUdyYXBoaWMiIGluMj0ibiIgc2NhbGU9IjMuMiIvPgogICAgPC9maWx0ZXI+CiAgICA8cGF0dGVybiBpZD0iaGF0Y2giIHdpZHRoPSI2IiBoZWlnaHQ9IjYiIHBhdHRlcm5Vbml0cz0idXNlclNwYWNlT25Vc2UiIHBhdHRlcm5UcmFuc2Zvcm09InJvdGF0ZSg0NSkiPgogICAgICA8cmVjdCB3aWR0aD0iNiIgaGVpZ2h0PSI2IiBmaWxsPSJub25lIi8+CiAgICAgIDxsaW5lIHgxPSIwIiB5MT0iMCIgeDI9IjAiIHkyPSI2IiBzdHJva2U9IiMxZDFhMTYiIHN0cm9rZS13aWR0aD0iMS42IiBvcGFjaXR5PSIuNTUiLz4KICAgIDwvcGF0dGVybj4KICAgIDxwYXRoIGlkPSJzaGllbGRQYXRoIiBkPSJNMTggMTQgQzQwIDEwIDgwIDEwIDEwMiAxNCBMMTAyIDU4IEMxMDIgODYgODQgMTAyIDYwIDExNCBDMzYgMTAyIDE4IDg2IDE4IDU4IFoiLz4KICA8L2RlZnM+CiAgICA8ZyBmaWx0ZXI9InVybCgjd29iYmxlKSIgc3Ryb2tlPSIjMWQxYTE2IiBzdHJva2Utd2lkdGg9IjQuNSIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIj4KICAgICAgPHVzZSB4bGluazpocmVmPSIjc2hpZWxkUGF0aCIgZmlsbD0iIzViM2E3YSIvPgogICAgICA8cGF0aCBkPSJNNjAgMTE0IEM4NCAxMDIgMTAyIDg2IDEwMiA1OCBMMTAyIDE0IEw4MCAxMiBMODAgMTAwIFoiIGZpbGw9InVybCgjaGF0Y2gpIiBzdHJva2U9Im5vbmUiLz4KICAgICAgPHVzZSB4bGluazpocmVmPSIjc2hpZWxkUGF0aCIgZmlsbD0ibm9uZSIvPgogICAgICA8cmVjdCB4PSIzOCIgeT0iODQiIHdpZHRoPSI0NCIgaGVpZ2h0PSIxMiIgcng9IjIiIGZpbGw9IiNiODg5MmYiLz4KICAgICAgPGcgdHJhbnNmb3JtPSJyb3RhdGUoLTMyIDYwIDU0KSI+CiAgICAgICAgPHJlY3QgeD0iNTYiIHk9IjQ0IiB3aWR0aD0iOSIgaGVpZ2h0PSI0NCIgcng9IjIiIGZpbGw9IiNlZmU0YzgiLz4KICAgICAgICA8cmVjdCB4PSIzNiIgeT0iMjgiIHdpZHRoPSI1MCIgaGVpZ2h0PSIyMCIgcng9IjQiIGZpbGw9IiNlZmU0YzgiLz4KICAgICAgICA8bGluZSB4MT0iNDQiIHkxPSIyOCIgeDI9IjQ0IiB5Mj0iNDgiIHN0cm9rZS13aWR0aD0iMy41Ii8+CiAgICAgICAgPGxpbmUgeDE9Ijc4IiB5MT0iMjgiIHgyPSI3OCIgeTI9IjQ4IiBzdHJva2Utd2lkdGg9IjMuNSIvPgogICAgICA8L2c+CiAgICAgIDxwYXRoIGQ9Ik0zMCA3NiBsLTYgLTMgTTMyIDcwIGwtNyAtNyBNODggNzggbDcgLTIiIHN0cm9rZT0iI2VmZTRjOCIgc3Ryb2tlLXdpZHRoPSIzLjUiLz4KICAgIDwvZz4KICA8L3N2Zz4K"); }
+  .crest.thresher { background-image:url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHhtbG5zOnhsaW5rPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5L3hsaW5rIiB2aWV3Qm94PSIwIDAgMTIwIDEyNCIgd2lkdGg9IjE2MCIgaGVpZ2h0PSIxNjUiPgo8dGl0bGU+dGhyZXNoZXI8L3RpdGxlPgo8ZGVmcz4KICAgIDxmaWx0ZXIgaWQ9IndvYmJsZSIgeD0iLTUlIiB5PSItNSUiIHdpZHRoPSIxMTAlIiBoZWlnaHQ9IjExMCUiPgogICAgICA8ZmVUdXJidWxlbmNlIHR5cGU9ImZyYWN0YWxOb2lzZSIgYmFzZUZyZXF1ZW5jeT0iMC4wMzUiIG51bU9jdGF2ZXM9IjIiIHNlZWQ9IjciIHJlc3VsdD0ibiIvPgogICAgICA8ZmVEaXNwbGFjZW1lbnRNYXAgaW49IlNvdXJjZUdyYXBoaWMiIGluMj0ibiIgc2NhbGU9IjMuMiIvPgogICAgPC9maWx0ZXI+CiAgICA8cGF0dGVybiBpZD0iaGF0Y2giIHdpZHRoPSI2IiBoZWlnaHQ9IjYiIHBhdHRlcm5Vbml0cz0idXNlclNwYWNlT25Vc2UiIHBhdHRlcm5UcmFuc2Zvcm09InJvdGF0ZSg0NSkiPgogICAgICA8cmVjdCB3aWR0aD0iNiIgaGVpZ2h0PSI2IiBmaWxsPSJub25lIi8+CiAgICAgIDxsaW5lIHgxPSIwIiB5MT0iMCIgeDI9IjAiIHkyPSI2IiBzdHJva2U9IiMxZDFhMTYiIHN0cm9rZS13aWR0aD0iMS42IiBvcGFjaXR5PSIuNTUiLz4KICAgIDwvcGF0dGVybj4KICAgIDxwYXRoIGlkPSJzaGllbGRQYXRoIiBkPSJNMTggMTQgQzQwIDEwIDgwIDEwIDEwMiAxNCBMMTAyIDU4IEMxMDIgODYgODQgMTAyIDYwIDExNCBDMzYgMTAyIDE4IDg2IDE4IDU4IFoiLz4KICA8L2RlZnM+CiAgICA8ZyBmaWx0ZXI9InVybCgjd29iYmxlKSIgc3Ryb2tlPSIjMWQxYTE2IiBzdHJva2Utd2lkdGg9IjQuNSIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIj4KICAgICAgPHVzZSB4bGluazpocmVmPSIjc2hpZWxkUGF0aCIgZmlsbD0iI2I1NjAyYSIvPgogICAgICA8cGF0aCBkPSJNNjAgMTE0IEM4NCAxMDIgMTAyIDg2IDEwMiA1OCBMMTAyIDE0IEw4MCAxMiBMODAgMTAwIFoiIGZpbGw9InVybCgjaGF0Y2gpIiBzdHJva2U9Im5vbmUiLz4KICAgICAgPHVzZSB4bGluazpocmVmPSIjc2hpZWxkUGF0aCIgZmlsbD0ibm9uZSIvPgogICAgICA8ZyBmaWxsPSIjYjg4OTJmIiBzdHJva2Utd2lkdGg9IjMiPjxyZWN0IHg9IjczLjAiIHk9IjU2LjAiIHdpZHRoPSI4IiBoZWlnaHQ9IjgiIHJ4PSIxLjUiIHRyYW5zZm9ybT0icm90YXRlKDAgNzcuMCA2MC4wKSIvPjxyZWN0IHg9IjY3LjgiIHk9IjcxLjkiIHdpZHRoPSI4IiBoZWlnaHQ9IjgiIHJ4PSIxLjUiIHRyYW5zZm9ybT0icm90YXRlKDM2IDcxLjggNzUuOSkiLz48cmVjdCB4PSI1NC4zIiB5PSI4MS43IiB3aWR0aD0iOCIgaGVpZ2h0PSI4IiByeD0iMS41IiB0cmFuc2Zvcm09InJvdGF0ZSg3MiA1OC4zIDg1LjcpIi8+PHJlY3QgeD0iMzcuNyIgeT0iODEuNyIgd2lkdGg9IjgiIGhlaWdodD0iOCIgcng9IjEuNSIgdHJhbnNmb3JtPSJyb3RhdGUoMTA4IDQxLjcgODUuNykiLz48cmVjdCB4PSIyNC4yIiB5PSI3MS45IiB3aWR0aD0iOCIgaGVpZ2h0PSI4IiByeD0iMS41IiB0cmFuc2Zvcm09InJvdGF0ZSgxNDQgMjguMiA3NS45KSIvPjxyZWN0IHg9IjE5LjAiIHk9IjU2LjAiIHdpZHRoPSI4IiBoZWlnaHQ9IjgiIHJ4PSIxLjUiIHRyYW5zZm9ybT0icm90YXRlKDE4MCAyMy4wIDYwLjApIi8+PHJlY3QgeD0iMjQuMiIgeT0iNDAuMSIgd2lkdGg9IjgiIGhlaWdodD0iOCIgcng9IjEuNSIgdHJhbnNmb3JtPSJyb3RhdGUoMjE2IDI4LjIgNDQuMSkiLz48cmVjdCB4PSIzNy43IiB5PSIzMC4zIiB3aWR0aD0iOCIgaGVpZ2h0PSI4IiByeD0iMS41IiB0cmFuc2Zvcm09InJvdGF0ZSgyNTIgNDEuNyAzNC4zKSIvPjxyZWN0IHg9IjU0LjMiIHk9IjMwLjMiIHdpZHRoPSI4IiBoZWlnaHQ9IjgiIHJ4PSIxLjUiIHRyYW5zZm9ybT0icm90YXRlKDI4OCA1OC4zIDM0LjMpIi8+PHJlY3QgeD0iNjcuOCIgeT0iNDAuMSIgd2lkdGg9IjgiIGhlaWdodD0iOCIgcng9IjEuNSIgdHJhbnNmb3JtPSJyb3RhdGUoMzI0IDcxLjggNDQuMSkiLz48L2c+CiAgICAgIDxjaXJjbGUgY3g9IjUwIiBjeT0iNjAiIHI9IjIzIiBmaWxsPSIjZWZlNGM4Ii8+CiAgICAgIDxwYXRoIGQ9Ik0zMyA1MCBINjcgTTI5IDYwIEg3MSBNMzMgNzAgSDY3IiBzdHJva2Utd2lkdGg9IjMuNSIvPgogICAgICA8Y2lyY2xlIGN4PSI1MCIgY3k9IjYwIiByPSI1IiBmaWxsPSIjYjg4OTJmIiBzdHJva2Utd2lkdGg9IjMiLz4KICAgICAgPHBhdGggZD0iTTg0IDEwMCBDODQgODAgODIgNjAgODAgMzYiIGZpbGw9Im5vbmUiIHN0cm9rZS13aWR0aD0iNSIvPgogICAgICA8ZyBmaWxsPSIjYjg4OTJmIiBzdHJva2Utd2lkdGg9IjMiPgogICAgICAgIDxlbGxpcHNlIGN4PSI4MCIgY3k9IjI4IiByeD0iNCIgcnk9IjciLz4KICAgICAgICA8ZWxsaXBzZSBjeD0iNzQiIGN5PSI0MCIgcng9IjQiIHJ5PSI3IiB0cmFuc2Zvcm09InJvdGF0ZSgtMzAgNzQgNDApIi8+CiAgICAgICAgPGVsbGlwc2UgY3g9Ijg3IiBjeT0iNDIiIHJ4PSI0IiByeT0iNyIgdHJhbnNmb3JtPSJyb3RhdGUoMzAgODcgNDIpIi8+CiAgICAgICAgPGVsbGlwc2UgY3g9Ijc1IiBjeT0iNTMiIHJ4PSI0IiByeT0iNyIgdHJhbnNmb3JtPSJyb3RhdGUoLTMwIDc1IDUzKSIvPgogICAgICAgIDxlbGxpcHNlIGN4PSI4OCIgY3k9IjU1IiByeD0iNCIgcnk9IjciIHRyYW5zZm9ybT0icm90YXRlKDMwIDg4IDU1KSIvPgogICAgICA8L2c+CiAgICA8L2c+CiAgPC9zdmc+Cg=="); }
+  .crest.guild { background-image:url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHhtbG5zOnhsaW5rPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5L3hsaW5rIiB2aWV3Qm94PSIwIDAgMTIwIDEyNCIgd2lkdGg9IjE2MCIgaGVpZ2h0PSIxNjUiPgo8dGl0bGU+Z3VpbGQ8L3RpdGxlPgo8ZGVmcz4KICAgIDxmaWx0ZXIgaWQ9IndvYmJsZSIgeD0iLTUlIiB5PSItNSUiIHdpZHRoPSIxMTAlIiBoZWlnaHQ9IjExMCUiPgogICAgICA8ZmVUdXJidWxlbmNlIHR5cGU9ImZyYWN0YWxOb2lzZSIgYmFzZUZyZXF1ZW5jeT0iMC4wMzUiIG51bU9jdGF2ZXM9IjIiIHNlZWQ9IjciIHJlc3VsdD0ibiIvPgogICAgICA8ZmVEaXNwbGFjZW1lbnRNYXAgaW49IlNvdXJjZUdyYXBoaWMiIGluMj0ibiIgc2NhbGU9IjMuMiIvPgogICAgPC9maWx0ZXI+CiAgICA8cGF0dGVybiBpZD0iaGF0Y2giIHdpZHRoPSI2IiBoZWlnaHQ9IjYiIHBhdHRlcm5Vbml0cz0idXNlclNwYWNlT25Vc2UiIHBhdHRlcm5UcmFuc2Zvcm09InJvdGF0ZSg0NSkiPgogICAgICA8cmVjdCB3aWR0aD0iNiIgaGVpZ2h0PSI2IiBmaWxsPSJub25lIi8+CiAgICAgIDxsaW5lIHgxPSIwIiB5MT0iMCIgeDI9IjAiIHkyPSI2IiBzdHJva2U9IiMxZDFhMTYiIHN0cm9rZS13aWR0aD0iMS42IiBvcGFjaXR5PSIuNTUiLz4KICAgIDwvcGF0dGVybj4KICAgIDxwYXRoIGlkPSJzaGllbGRQYXRoIiBkPSJNMTggMTQgQzQwIDEwIDgwIDEwIDEwMiAxNCBMMTAyIDU4IEMxMDIgODYgODQgMTAyIDYwIDExNCBDMzYgMTAyIDE4IDg2IDE4IDU4IFoiLz4KICA8L2RlZnM+CiAgICA8ZyBmaWx0ZXI9InVybCgjd29iYmxlKSIgc3Ryb2tlPSIjMWQxYTE2IiBzdHJva2Utd2lkdGg9IjQuNSIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIj4KICAgICAgPHVzZSB4bGluazpocmVmPSIjc2hpZWxkUGF0aCIgZmlsbD0iI2I4ODkyZiIvPgogICAgICA8cGF0aCBkPSJNNjAgMTE0IEM4NCAxMDIgMTAyIDg2IDEwMiA1OCBMMTAyIDE0IEw4MCAxMiBMODAgMTAwIFoiIGZpbGw9InVybCgjaGF0Y2gpIiBzdHJva2U9Im5vbmUiLz4KICAgICAgPHVzZSB4bGluazpocmVmPSIjc2hpZWxkUGF0aCIgZmlsbD0ibm9uZSIvPgogICAgICA8cGF0aCBkPSJNMzYgOTIgVjQ0IEg0MyBWMzQgSDUxIFY0NCBINTYgVjM0IEg2NCBWNDQgSDY5IFYzNCBINzcgVjQ0IEg4NCBWOTIgWiIgZmlsbD0iI2VmZTRjOCIvPgogICAgICA8cGF0aCBkPSJNNTIgOTIgVjcyIEM1MiA2NCA2OCA2NCA2OCA3MiBWOTIgWiIgZmlsbD0iIzFkMWExNiIvPgogICAgICA8cmVjdCB4PSI0NCIgeT0iNTIiIHdpZHRoPSI4IiBoZWlnaHQ9IjEwIiByeD0iMSIgZmlsbD0iIzFkMWExNiIgc3Ryb2tlLXdpZHRoPSIzIi8+CiAgICAgIDxyZWN0IHg9IjY4IiB5PSI1MiIgd2lkdGg9IjgiIGhlaWdodD0iMTAiIHJ4PSIxIiBmaWxsPSIjMWQxYTE2IiBzdHJva2Utd2lkdGg9IjMiLz4KICAgICAgPGxpbmUgeDE9IjYwIiB5MT0iMzQiIHgyPSI2MCIgeTI9IjE0IiBzdHJva2Utd2lkdGg9IjMuNSIvPgogICAgICA8cGF0aCBkPSJNNjAgMTQgTDc2IDE5IEw2MCAyNCBaIiBmaWxsPSIjYTgzMjJkIiBzdHJva2Utd2lkdGg9IjMiLz4KICAgIDwvZz4KICA8L3N2Zz4K"); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--parchment); color: var(--ink); font-family: var(--sans); }
+  .page { max-width: 1280px; margin: 0 auto; padding: 28px 28px 36px; }
+
+  header { display: grid; grid-template-columns: 64px 1fr; gap: 16px; align-items: center; }
+  header .crest { width: 60px; height: 62px; }
+  h1 { font-family: var(--serif); font-size: 30px; margin: 0; letter-spacing: .2px; }
+  .sub { margin: 4px 0 0; font-size: 15px; color: var(--muted); max-width: 92ch; line-height: 1.4; }
+  .sub b { color: var(--ink); }
+
+  /* key */
+  .key { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin: 20px 0 6px;
+         padding: 12px 14px; background: var(--paper); border: 1px solid var(--rule); border-radius: 10px; font-size: 13px; }
+  .key .grp { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+  .key .sep { width: 1px; align-self: stretch; background: var(--rule); }
+  .own { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+  .own .crest { width: 20px; height: 21px; }
+
+  /* badges */
+  .badge { display: inline-flex; align-items: center; gap: 3px; font: 700 10px/1 var(--sans); letter-spacing: .6px;
+           text-transform: uppercase; padding: 3px 6px; border-radius: 4px; white-space: nowrap; }
+  .badge.gate { background: var(--ink); color: var(--parchment); }
+  .badge.model { background: #f6e7b8; color: #6b4a07; border: 1px solid var(--gold); }
+
+  /* walk-through bar */
+  .walk { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 14px 0 10px; font-size: 14px; }
+  .walk button { font: 600 13px var(--sans); color: var(--ink); background: var(--paper); border: 1px solid var(--rule);
+                 border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+  .walk button:hover { border-color: var(--gold); }
+  .walk button[aria-pressed="true"] { background: var(--ink); color: var(--parchment); border-color: var(--ink); }
+  .walk .caption { flex: 1 1 320px; color: var(--muted); min-height: 1.4em; }
+  .walk .caption b { color: var(--ink); }
+
+  /* stages */
+  .stages { position: relative; }
+  .stage { display: grid; grid-template-columns: 44px 220px 1fr; gap: 0 16px; position: relative;
+           transition: opacity .25s; }
+  .rail { position: relative; display: flex; justify-content: center; }
+  .rail::before { content: ""; position: absolute; top: 0; bottom: 0; width: 2px; background: var(--rule); }
+  .stage:first-child .rail::before { top: 26px; }
+  .stage:last-child .rail::before { bottom: auto; height: 26px; }
+  .num { position: relative; z-index: 1; margin-top: 12px; width: 32px; height: 32px; border-radius: 50%;
+         display: grid; place-items: center; font: 700 15px var(--serif); background: var(--paper);
+         border: 2px solid var(--ink); }
+  .head { padding: 14px 0 18px; }
+  .head h2 { font-family: var(--serif); font-size: 20px; margin: 0 0 4px; }
+  .head p { margin: 0; font-size: 13px; line-height: 1.4; color: var(--muted); }
+  .head .badge { margin-top: 8px; }
+  .body { padding: 12px 0 22px; border-bottom: 1px dashed var(--rule); }
+  .stage:last-child .body { border-bottom: 0; }
+
+  .flow { display: flex; align-items: center; flex-wrap: wrap; row-gap: 10px; }
+  .arrow { flex: 0 0 26px; display: grid; place-items: center; color: var(--muted); }
+  .arrow svg { width: 22px; height: 12px; }
+  .stack { display: flex; flex-direction: column; gap: 8px; }
+
+  .card { position: relative; width: 184px; background: var(--paper); border: 1px solid var(--rule);
+          border-left: 5px solid var(--c, var(--github)); border-radius: 8px; padding: 9px 11px 10px;
+          box-shadow: 0 1px 0 rgba(29,26,22,.06); }
+  .card.sm { width: 132px; }
+  .card.wide { width: 220px; }
+  .card .who { display: flex; align-items: center; gap: 5px; font: 700 10.5px var(--sans); letter-spacing: .5px;
+               text-transform: uppercase; color: var(--c, var(--github)); margin-bottom: 4px; }
+  .card .who .crest { width: 15px; height: 16px; }
+  .card .who .badges { margin-left: auto; display: flex; gap: 3px; }
+  .card .what { font-size: 13.5px; line-height: 1.3; font-weight: 500; }
+  .card code { display: block; margin-top: 5px; font: 11px/1.3 var(--mono); color: var(--muted); word-break: break-word; }
+  .card.ext { background: transparent; border-style: dashed; border-left-style: solid; }
+  .card.decide { border-left-color: var(--ink); background: #f3ead2; }
+  .card.decide .what { font-family: var(--serif); font-size: 15px; font-weight: 700; }
+  .card.loop { border: 1.5px dashed var(--muted); border-left-width: 1.5px; background: transparent;
+               display: flex; flex-direction: column; justify-content: center; width: 120px; }
+  .phase-n { font: 700 12px var(--serif); color: var(--conclave); margin-right: 2px; }
+
+  [data-o="bopeep"] { --c: var(--bopeep); }
+  [data-o="bridgekeeper"] { --c: var(--bridgekeeper); }
+  [data-o="conclave"] { --c: var(--conclave); }
+  [data-o="quartermaster"] { --c: var(--quartermaster); }
+  [data-o="thresher"] { --c: var(--thresher); }
+  [data-o="orderly"] { --c: var(--orderly); }
+  [data-o="guild"] { --c: var(--guild); }
+
+  /* shepherd fork */
+  .lanes { display: flex; flex-direction: column; gap: 10px; }
+  .lane { display: flex; align-items: center; }
+  .lane-tag { flex: 0 0 auto; align-self: center; font: 700 11px var(--sans); letter-spacing: .4px; text-transform: uppercase;
+              color: var(--muted); background: var(--paper); border: 1px solid var(--rule); border-radius: 999px; padding: 4px 10px;
+              width: 150px; text-align: center; line-height: 1.3; }
+  .note { margin-top: 12px; max-width: 760px; font-size: 13px; line-height: 1.45; padding: 9px 12px;
+          border-left: 3px solid var(--bopeep); background: rgba(61,107,58,.08); border-radius: 0 6px 6px 0; }
+  .note code { font: 12px var(--mono); }
+
+  footer { margin-top: 18px; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+  footer code { font: 11.5px var(--mono); }
+
+  /* walk-through focus */
+  .stages.walking .stage { opacity: .22; }
+  .stages.walking .stage.on { opacity: 1; }
+  .stages.walking .stage.on .num { background: var(--ink); color: var(--parchment); }
+
+  @media (max-width: 900px) {
+    .page { padding: 18px 16px 28px; }
+    .stage { grid-template-columns: 36px 1fr; }
+    .head { padding-bottom: 6px; }
+    .body { grid-column: 2; }
+    .rail { grid-row: span 2; }
+    .card, .card.sm, .card.wide { width: 100%; }
+    .flow, .lane { flex-direction: column; }
+    .arrow { flex-basis: 22px; }
+    .arrow svg { transform: rotate(90deg); }
+    .lane-tag { align-self: flex-start; width: auto; }
+  }
+  @media print { .walk { display: none; } }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header>
+    <i class="crest guild" role="img" aria-label="Guild crest"></i>
+    <div>
+      <h1>How a PR gets reviewed and landed</h1>
+      <p class="sub">Seven stages, six Guild tools. Each card is one step. <b>The color shows which tool owns the step.</b>
+        <span class="badge gate">Gate</span> steps can refuse.
+        Gates are plain code. <b>Models run only at <span class="badge model">✦ model</span> steps.</b></p>
+    </div>
+  </header>
+
+  <div class="key" aria-label="Owners">
+    <div class="grp">
+      <span class="own" style="color:var(--orderly)"><i class="crest orderly"></i>orderly</span>
+      <span class="own" style="color:var(--bopeep)"><i class="crest bopeep"></i>bopeep</span>
+      <span class="own" style="color:var(--bridgekeeper)"><i class="crest bridgekeeper"></i>bridgekeeper</span>
+      <span class="own" style="color:var(--quartermaster)"><i class="crest quartermaster"></i>quartermaster</span>
+      <span class="own" style="color:var(--conclave)"><i class="crest conclave"></i>conclave</span>
+      <span class="own" style="color:var(--thresher)"><i class="crest thresher"></i>thresher</span>
+      <span class="own" style="color:var(--guild)"><i class="crest guild"></i>guild</span>
+    </div>
+    <span class="sep"></span>
+    <div class="grp">
+      <span><span class="badge gate">Gate</span> can block the PR</span>
+      <span><span class="badge model">✦ model</span> an LLM runs here</span>
+      <span style="color:var(--github)">▭ dashed = GitHub itself</span>
+    </div>
+  </div>
+
+  <div class="walk">
+    <button type="button" id="prev" aria-label="Previous stage">◀</button>
+    <button type="button" id="next" aria-label="Next stage">Walk through ▶</button>
+    <button type="button" id="all" aria-pressed="true">Show all</button>
+    <span class="caption" id="caption" aria-live="polite">Click <b>Walk through</b> to follow one PR stage by stage.</span>
+  </div>
+
+  <div class="stages" id="stages">
+
+    <!-- 1 -->
+    <section class="stage" data-cap="Your PRs and the PRs you were asked to review show up on one board.">
+      <div class="rail"><span class="num">1</span></div>
+      <div class="head">
+        <h2>Intake</h2>
+        <p>Find the PRs that need you today.</p>
+      </div>
+      <div class="body"><div class="flow">
+        <div class="card ext"><div class="who">GitHub</div><div class="what">Open PRs</div></div>
+        <span class="arrow"><svg viewBox="0 0 22 12"><path d="M0 6h18M13 1l6 5-6 5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
+        <div class="stack">
+          <div class="card" data-o="bopeep"><div class="who"><i class="crest bopeep"></i>bopeep</div>
+            <div class="what">Plan one next step per PR</div><code>bopeep-watch → plan.json</code></div>
+          <div class="card" data-o="guild"><div class="who"><i class="crest guild"></i>guild</div>
+            <div class="what">Alert on new review requests</div><code>work-review-requests-check</code></div>
+        </div>
+        <span class="arrow"><svg viewBox="0 0 22 12"><path d="M0 6h18M13 1l6 5-6 5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
+        <div class="card" data-o="orderly"><div class="who"><i class="crest orderly"></i>orderly</div>
+          <div class="what">New-tab board of today's review work</div><code>orderly</code></div>
+      </div></div>
+    </section>
+
+    <!-- 2 -->
+    <section class="stage" data-cap="Before the PR leaves your machine, three gates check the push, the local review and the PR itself.">
+      <div class="rail"><span class="num">2</span></div>
+      <div class="head">
+        <h2>Ready</h2>
+        <p>Checks before the PR leaves your machine.</p>
+      </div>
+      <div class="body"><div class="flow">
+        <div class="card" data-o="bridgekeeper"><div class="who"><i class="crest bridgekeeper"></i>bridgekeeper<span class="badges"><span class="badge gate">Gate</span></span></div>
+          <div class="what">Refuse unsafe pushes: tests, collisions, signatures</div><code>push-guard</code></div>
+        <span class="arrow"><svg viewBox="0 0 22 12"><path d="M0 6h18M13 1l6 5-6 5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
+        <div class="card wide" data-o="bopeep"><div class="who"><i class="crest bopeep"></i>bopeep<span class="badges"><span class="badge gate">Gate</span><span class="badge model">✦</span></span></div>
+          <div class="what">Hold "ready for review" until a local model review passed on this head</div><code>ready-review-gate</code></div>
+        <span class="arrow"><svg viewBox="0 0 22 12"><path d="M0 6h18M13 1l6 5-6 5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
+        <div class="card" data-o="bridgekeeper"><div class="who"><i class="crest bridgekeeper"></i>bridgekeeper<span class="badges"><span class="badge gate">Gate</span></span></div>
+          <div class="what">Lint the PR and confirm every thread is answered</div><code>pr-gate</code></div>
+      </div></div>
+    </section>
+
+    <!-- 3 -->
+    <section class="stage" data-cap="Risk sets how many reviewers. Quartermaster seats only models whose plans still have usage left.">
+      <div class="rail"><span class="num">3</span></div>
+      <div class="head">
+        <h2>Route</h2>
+        <p>Pick reviewers that still have headroom.</p>
+      </div>
+      <div class="body"><div class="flow">
+        <div class="card decide wide"><div class="who" style="color:var(--ink)">Decision</div>
+          <div class="what">How risky is this PR?</div><code>low → 1 reviewer · medium/high → 2 vendors · unknown → 1 ordinary</code></div>
+        <span class="arrow"><svg viewBox="0 0 22 12"><path d="M0 6h18M13 1l6 5-6 5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
+        <div class="card" data-o="quartermaster"><div class="who"><i class="crest quartermaster"></i>quartermaster</div>
+          <div class="what">Pick reviewer seats with usage left</div><code>seat-usage --route lineup</code></div>
+        <span class="arrow"><svg viewBox="0 0 22 12"><path d="M0 6h18M13 1l6 5-6 5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
+        <div class="card" data-o="quartermaster"><div class="who"><i class="crest quartermaster"></i>quartermaster<span class="badges"><span class="badge model">✦</span></span></div>
+          <div class="what">Start a headless review job</div><code>job-launch</code></div>
+      </div></div>
+    </section>
+
+    <!-- 4 -->
+    <section class="stage" data-cap="Several models review blind, a chair merges their notes, and an outside judge rules on each finding.">
+      <div class="rail"><span class="num">4</span></div>
+      <div class="head">
+        <h2>Council</h2>
+        <p>Several models, one judgment.</p>
+        <span class="badge model">✦ models run here</span>
+      </div>
+      <div class="body"><div class="flow">
+        <div class="card sm" data-o="conclave"><div class="what"><span class="phase-n">0</span>Dry-run seating</div><code>no model calls yet</code></div>
+        <span class="arrow"><svg viewBox="0 0 22 12"><path d="M0 6h18M13 1l6 5-6 5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
+        <div class="card sm" data-o="conclave"><div class="what"><span class="phase-n">1</span>Models review blind</div><code>names hidden from the chair</code></div>
+        <span class="arrow"><svg viewBox="0 0 22 12"><path d="M0 6h18M13 1l6 5-6 5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
+        <div class="card sm" data-o="conclave"><div class="what"><span class="phase-n">2</span>Chair merges notes</div><code>findings.json</code></div>
+        <span class="arrow"><svg viewBox="0 0 22 12"><path d="M0 6h18M13 1l6 5-6 5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
+        <div class="card sm" data-o="conclave"><div class="what"><span class="phase-n">3</span>Outside judge rules</div><code>Jev → judgment.md</code></div>
+        <span class="arrow"><svg viewBox="0 0 22 12"><path d="M0 6h18M13 1l6 5-6 5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
+        <div class="card sm" data-o="conclave"><div class="what"><span class="phase-n">4</span>Draft the comments</div><code>decide.md</code></div>
+        <span class="arrow"><svg viewBox="0 0 22 12"><path d="M0 6h18M13 1l6 5-6 5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
+        <div class="card sm" data-o="conclave"><div class="what"><span class="phase-n">5</span>TRUE self-check</div><code>recorded, never blocks</code></div>
+      </div></div>
+    </section>
+
+    <!-- 5 -->
+    <section class="stage" data-cap="The review reaches GitHub through one path, and only when every note carries a repro that still fails.">
+      <div class="rail"><span class="num">5</span></div>
+      <div class="head">
+        <h2>Post</h2>
+        <p>One checked path to GitHub.</p>
+      </div>
+      <div class="body"><div class="flow">
+        <div class="card" data-o="bopeep"><div class="who"><i class="crest bopeep"></i>bopeep<span class="badges"><span class="badge gate">Gate</span></span></div>
+          <div class="what">Block raw <code style="display:inline;margin:0">gh</code> reviews on work PRs</div><code>review-post-gate</code></div>
+        <span class="arrow"><svg viewBox="0 0 22 12"><path d="M0 6h18M13 1l6 5-6 5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
+        <div class="card" data-o="bridgekeeper"><div class="who"><i class="crest bridgekeeper"></i>bridgekeeper<span class="badges"><span class="badge gate">Gate</span></span></div>
+          <div class="what">The only path allowed to post</div><code>post-review-gate</code></div>
+        <span class="arrow"><svg viewBox="0 0 22 12"><path d="M0 6h18M13 1l6 5-6 5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
+        <div class="card" data-o="bridgekeeper"><div class="who"><i class="crest bridgekeeper"></i>bridgekeeper<span class="badges"><span class="badge gate">Gate</span></span></div>
+          <div class="what">Every note needs a repro that still fails, plus lint</div><code>evidence-check</code></div>
+        <span class="arrow"><svg viewBox="0 0 22 12"><path d="M0 6h18M13 1l6 5-6 5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
+        <div class="card ext"><div class="who">GitHub</div><div class="what">Review or advisory comment published</div></div>
+      </div></div>
+    </section>
+
+    <!-- 6 -->
+    <section class="stage" data-cap="bopeep picks one next step per PR from GitHub facts, then lands it by one of two gated paths.">
+      <div class="rail"><span class="num">6</span></div>
+      <div class="head">
+        <h2>Shepherd</h2>
+        <p>One next step per PR, then land it.</p>
+      </div>
+      <div class="body">
+        <div class="flow">
+          <div class="card" data-o="bopeep"><div class="who"><i class="crest bopeep"></i>bopeep</div>
+            <div class="what">Pick one next step per PR, take the safe ones</div><code>bopeep · bopeep go</code></div>
+          <span class="arrow"><svg viewBox="0 0 22 12"><path d="M0 6h18M13 1l6 5-6 5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
+          <div class="lanes">
+            <div class="lane">
+              <span class="lane-tag">Your personal repo</span>
+              <span class="arrow"><svg viewBox="0 0 22 12"><path d="M0 6h18M13 1l6 5-6 5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
+              <div class="card" data-o="bridgekeeper"><div class="who"><i class="crest bridgekeeper"></i>bridgekeeper<span class="badges"><span class="badge model">✦</span></span></div>
+                <div class="what">Ask conclave if this exact diff may land</div><code>merge-gate review</code></div>
+              <span class="arrow"><svg viewBox="0 0 22 12"><path d="M0 6h18M13 1l6 5-6 5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
+              <div class="card" data-o="bridgekeeper"><div class="who"><i class="crest bridgekeeper"></i>bridgekeeper<span class="badges"><span class="badge gate">Gate</span></span></div>
+                <div class="what">Squash-merge only the approved head</div><code>merge-gate merge</code></div>
+            </div>
+            <div class="lane">
+              <span class="lane-tag">Work repo, teammate approved</span>
+              <span class="arrow"><svg viewBox="0 0 22 12"><path d="M0 6h18M13 1l6 5-6 5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
+              <div class="card" data-o="bopeep"><div class="who"><i class="crest bopeep"></i>bopeep</div>
+                <div class="what">Offer the merge</div><code>go --merge-work · automerge</code></div>
+              <span class="arrow"><svg viewBox="0 0 22 12"><path d="M0 6h18M13 1l6 5-6 5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
+              <div class="card" data-o="bridgekeeper"><div class="who"><i class="crest bridgekeeper"></i>bridgekeeper<span class="badges"><span class="badge gate">Gate</span></span></div>
+                <div class="what">Merge only if checks, approval, risk:low, threads and TRUE record pass</div><code>automerge-gate</code></div>
+            </div>
+          </div>
+        </div>
+        <p class="note"><b>bopeep's plan is not a model.</b> It covers open PRs you wrote or were asked to review, by name or through a team.
+          <code>classify(Facts) → Step</code> is an ordered list of if/else rules over GitHub facts, so the same facts always give the same step.
+          <code>bopeep-watch</code> reruns it when GitHub activity touches those PRs.</p>
+      </div>
+    </section>
+
+    <!-- 7 -->
+    <section class="stage" data-cap="Leftover review notes become tiny draft PRs, which come back in at stage 1.">
+      <div class="rail"><span class="num">7</span></div>
+      <div class="head">
+        <h2>Harvest</h2>
+        <p>Turn leftovers into tiny follow-up PRs.</p>
+      </div>
+      <div class="body"><div class="flow">
+        <div class="card" data-o="thresher"><div class="who"><i class="crest thresher"></i>thresher</div>
+          <div class="what">Collect small sourced tasks, drop the rest</div><code>harvest → winnow → sheaf</code></div>
+        <span class="arrow"><svg viewBox="0 0 22 12"><path d="M0 6h18M13 1l6 5-6 5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
+        <div class="card" data-o="quartermaster"><div class="who"><i class="crest quartermaster"></i>quartermaster<span class="badges"><span class="badge model">✦</span></span></div>
+          <div class="what">Start a build job</div><code>job-launch</code></div>
+        <span class="arrow"><svg viewBox="0 0 22 12"><path d="M0 6h18M13 1l6 5-6 5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
+        <div class="card sm" data-o="thresher"><div class="who"><i class="crest thresher"></i>thresher<span class="badges"><span class="badge gate">Gate</span></span></div>
+          <div class="what">Re-check size limits</div><code>followup-gate verify</code></div>
+        <span class="arrow"><svg viewBox="0 0 22 12"><path d="M0 6h18M13 1l6 5-6 5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
+        <div class="card sm" data-o="thresher"><div class="who"><i class="crest thresher"></i>thresher</div>
+          <div class="what">Open a draft PR, no reviewers</div><code>draft-open</code></div>
+        <span class="arrow"><svg viewBox="0 0 22 12"><path d="M0 6h18M13 1l6 5-6 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="3 2"/></svg></span>
+        <div class="card loop"><div class="what">↺ Back to <b>1 Intake</b></div></div>
+      </div></div>
+    </section>
+
+  </div>
+
+  <footer>
+    Org settings live in <code>.guild.json</code>, read through quartermaster's <code>guild-config</code>.
+    Tools call each other by name through <code>guild-exec</code>. Details: <code>docs/pr-review-workflow.md</code>.
+  </footer>
+</div>
+
+<script>
+  (() => {
+    const wrap = document.getElementById('stages');
+    const stages = [...wrap.querySelectorAll('.stage')];
+    const cap = document.getElementById('caption');
+    const all = document.getElementById('all');
+    const next = document.getElementById('next');
+    let i = -1;
+    const show = (n) => {
+      i = n;
+      const walking = i >= 0;
+      wrap.classList.toggle('walking', walking);
+      all.setAttribute('aria-pressed', String(!walking));
+      stages.forEach((s, k) => s.classList.toggle('on', k === i));
+      next.textContent = walking ? 'Next ▶' : 'Walk through ▶';
+      cap.innerHTML = walking
+        ? `<b>${i + 1}/${stages.length} ${stages[i].querySelector('h2').textContent}.</b> ${stages[i].dataset.cap}`
+        : 'Click <b>Walk through</b> to follow one PR stage by stage.';
+      if (walking) stages[i].scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    };
+    next.onclick = () => show((i + 1) % stages.length);
+    document.getElementById('prev').onclick = () => show(i <= 0 ? stages.length - 1 : i - 1);
+    all.onclick = () => show(-1);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight') next.click();
+      if (e.key === 'ArrowLeft') document.getElementById('prev').click();
+      if (e.key === 'Escape') show(-1);
+    });
+  })();
+</script>
+</body>
+</html>
