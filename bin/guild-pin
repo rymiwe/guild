@@ -24,7 +24,8 @@ pin/* PR whose head passed and otherwise skips while one is open, exits 0 while 
 retries fetch errors quietly until the eighth in a row, and sends one
 `job-notify --send` ping per failure key. A failed local-tests run on a member
 head or on the open pin PR head is such a failure, since guild-local-ci never
-reruns it: its ping names the run's log and the command that reruns it.
+reruns it: its ping names the run's log and the command that reruns it. Member
+heads are read only while no pin PR is open.
 """
 from __future__ import annotations
 
