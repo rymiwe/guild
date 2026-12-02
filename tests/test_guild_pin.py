@@ -12,6 +12,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OLD = {"alpha": "a" * 40, "beta": "b" * 40}
+# What a ping for a failed local-tests run tells a person to run, before REPO SHA.
+RERUN = "rerun: systemd-run --user --scope --quiet guild-exec guild bin/guild-local-ci"
 STUB_GH = """#!/usr/bin/env python3
 import json, os, sys
 data = json.load(open(os.environ["GH_FIXTURE"]))
@@ -136,11 +138,31 @@ class GuildPinTest(unittest.TestCase):
         out = self.run_pin(gh, "beta")
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("**beta** bbbbbbb -> ddddddd (local tests passed)", out.stdout)
-        for blocked in ({"repos/acme/beta/commits/" + new_b + "/status": "failure"},
-                        {"repos/acme/beta/actions/permissions": "true"}):
-            out = self.run_pin({**gh, **blocked}, "beta")
+        # While Actions is off the local run decides, so its failure is the reason; with Actions on, the check runs are.
+        out = self.run_pin({**gh, "repos/acme/beta/commits/" + new_b + "/status": "failure"}, "beta")
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertIn("**beta** bbbbbbb -> ddddddd (blocked: local-tests failure; log ", out.stdout)
+        out = self.run_pin({**gh, "repos/acme/beta/actions/permissions": "true"}, "beta")
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertIn("(blocked: test failure)", out.stdout)
+
+    def test_auto_pings_once_with_log_and_rerun_when_a_member_heads_local_run_failed(self) -> None:
+        # guild-local-ci never reruns a failed suite, so this head reaches no release until someone acts.
+        new_a = "e" * 40
+        gh = {"list": "[]",
+              "repos/acme/alpha/commits/HEAD": new_a,
+              "repos/acme/alpha/commits/" + new_a + "/check-runs": "[]",
+              "repos/acme/alpha/commits/" + new_a + "/status": "failure",
+              "repos/acme/alpha/actions/permissions": "false",
+              f"repos/acme/alpha/compare/{OLD['alpha']}...{new_a}": "",
+              "repos/acme/beta/commits/HEAD": OLD["beta"]}
+        for _ in range(2):
+            out = self.run_pin(gh, "--auto")
             self.assertEqual(out.returncode, 1, out.stderr)
-            self.assertIn("(blocked: test failure)", out.stdout)
+        log = self.tmp / ".local" / "state" / "guild" / "local-ci" / f"alpha-{new_a[:12]}.log"
+        self.assertEqual(len(self.notifications()), 1, self.notifications())
+        self.assertIn(f"guild-pin FAILED alpha eeeeeee blocked: local-tests failure; log {log}; {RERUN} alpha {new_a}",
+                      self.notifications()[0])
 
     def test_pins_at_trunk_need_nothing(self) -> None:
         gh = {"repos/acme/alpha/commits/HEAD": OLD["alpha"], "repos/acme/beta/commits/HEAD": OLD["beta"]}
@@ -211,11 +233,10 @@ class GuildPinTest(unittest.TestCase):
 
         resume = {"list": self.open_pr("pin/alpha-fffffff", head), "repos/acme/guild/actions/permissions": "false",
                   "checks": '[{"bucket": "pass", "workflow": "CI"}]', "merge": ""}
-        # Passing checks or a failed local run are not a local pass on this exact head.
-        for state in ("", "failure"):
-            out = self.run_pin({**resume, f"repos/acme/guild/commits/{head}/status": state}, "--auto")
-            self.assertEqual(out.returncode, 0, out.stderr)
-            self.assertIn("open pin PR already exists: https://github.com/acme/guild/pull/9", out.stdout)
+        # Passing checks are not a local pass on this exact head, so the PR waits for its local run.
+        out = self.run_pin({**resume, f"repos/acme/guild/commits/{head}/status": ""}, "--auto")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("open pin PR already exists: https://github.com/acme/guild/pull/9", out.stdout)
         self.assertFalse([c for c in self.gh_calls() if c.startswith("pr merge")])
 
         out = self.run_pin({**resume, f"repos/acme/guild/commits/{head}/status": "success"}, "--auto")
@@ -225,6 +246,28 @@ class GuildPinTest(unittest.TestCase):
                       self.gh_calls())
         self.assertEqual(self.git("ls-remote", "--heads", "origin", "pin/*", cwd=self.repo), "")
         self.assertEqual(self.notifications(), [])
+
+    def test_auto_pings_once_with_log_and_rerun_when_the_pin_prs_local_run_failed(self) -> None:
+        # On 2026-12-01 a failed run on a pin PR head left only "open pin PR already exists" for 90 minutes.
+        head = self.push_pin_branch("pin/alpha-ccccccc", {**OLD, "alpha": "c" * 40})
+        log = self.tmp / ".local" / "state" / "guild" / "local-ci" / f"guild-{head[:12]}.log"
+        gh = {"list": self.open_pr("pin/alpha-ccccccc", head, 40), "repos/acme/guild/actions/permissions": "false",
+              "merge": ""}
+        for state in ("failure", "failure", "error"):
+            out = self.run_pin({**gh, f"repos/acme/guild/commits/{head}/status": state}, "--auto")
+            self.assertEqual(out.returncode, 1, out.stderr)
+            self.assertNotIn("open pin PR already exists", out.stdout)
+            self.assertIn(f"pin PR https://github.com/acme/guild/pull/40 blocked: local-tests {state}; log {log}; "
+                          f"{RERUN} guild {head}", out.stderr)
+        self.assertFalse([c for c in self.gh_calls() if c.startswith("pr merge")])
+        self.assertEqual(len(self.notifications()), 1, self.notifications())
+        self.assertIn(f"guild-pin FAILED guild-pin: pin PR https://github.com/acme/guild/pull/40 blocked: "
+                      f"local-tests failure; log {log}", self.notifications()[0])
+
+        # The rerun posts a pass on the same head, and the next run merges.
+        out = self.run_pin({**gh, f"repos/acme/guild/commits/{head}/status": "success"}, "--auto")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("guild-pin: merged https://github.com/acme/guild/pull/40", out.stdout)
 
     def test_actions_on_pin_pr_without_checks_stays_open_until_ci_workflow_checks_pass(self) -> None:
         self.env["GUILD_PIN_CHECK_TRIES"] = "1"
