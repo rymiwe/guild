@@ -5,6 +5,7 @@ A job's attribution baseline records every repo the job's git commands touched,
 Guild release checkouts included. The job's end-of-job check fails closed when a
 recorded repo is missing, so prune must keep that release until the job ends,
 even when no process of the job has the release on PATH or in its environment.
+A configured jobs root also keeps the baseline checkable after the job stops.
 """
 from __future__ import annotations
 
@@ -32,6 +33,8 @@ class ReleaseRetentionTest(unittest.TestCase):
         os.symlink("releases/r3", self.root / "current")
         os.symlink("releases/r2", self.root / "previous")
         self.jobs = self.tmp / "jobs"
+        self.env = {key: value for key, value in os.environ.items() if key != "WORK_ACCOUNT_CONFIG"}
+        self.env["HOME"] = str(self.tmp / "home")
 
     def job(self, name: str, *rids: str, text: str | None = None) -> Path:
         """A job dir whose baseline records each release's conclave checkout and one other repo."""
@@ -59,7 +62,7 @@ class ReleaseRetentionTest(unittest.TestCase):
     def prune(self, *extra: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(GUILD_RELEASE_BIN), "prune", "--root", str(self.root), "--json", *extra],
-            text=True, capture_output=True, timeout=60,
+            text=True, capture_output=True, timeout=60, env=self.env,
         )
 
     def releases(self) -> list[str]:
@@ -92,6 +95,77 @@ class ReleaseRetentionTest(unittest.TestCase):
             time.sleep(0.2)
         self.assertEqual(removed, ["r1"])
         self.assertEqual(self.releases(), ["r2", "r3"])
+
+    def test_stopped_job_retains_its_release_until_archived(self) -> None:
+        config = self.root / "current" / "code" / "quartermaster" / "bin" / "guild-config"
+        config.parent.mkdir(parents=True)
+        config.write_text(f"print({str(self.jobs)!r})\n")
+        job = self.job("review-awaiting-post", "r1")
+
+        pr = self.prune()
+        self.assertEqual(pr.returncode, 0, pr.stderr)
+        self.assertEqual(json.loads(pr.stdout)["removed"], ["r0"])
+        self.assertEqual(json.loads(pr.stdout)["retained_for_attribution"], ["r1"])
+        self.assertTrue((self.root / "releases" / "r1" / "code" / "conclave" / ".git").is_dir())
+
+        job.rename(self.tmp / "archived-job")
+        pr = self.prune()
+        self.assertEqual(pr.returncode, 0, pr.stderr)
+        self.assertEqual(json.loads(pr.stdout)["removed"], ["r1"])
+
+    def test_symlinked_job_keeps_its_release_and_a_malformed_baseline_holds_prune(self) -> None:
+        config = self.root / "current" / "code" / "quartermaster" / "bin" / "guild-config"
+        config.parent.mkdir(parents=True)
+        config.write_text(f"print({str(self.jobs)!r})\n")
+        job = self.job("review-awaiting-post", "r1")
+        relocated = self.tmp / "relocated-job"
+        job.rename(relocated)
+        job.symlink_to(relocated, target_is_directory=True)
+
+        dry = self.prune("--dry-run")
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertEqual(json.loads(dry.stdout)["removed"], ["r0"])
+        self.assertEqual(self.releases(), ["r0", "r1", "r2", "r3"])
+
+        (relocated / ".acme.attribution-baseline.json").write_text("{not json")
+        pr = self.prune()
+        self.assertNotEqual(pr.returncode, 0, pr.stdout)
+        self.assertIn("attribution baseline", pr.stderr)
+        self.assertEqual(self.releases(), ["r0", "r1", "r2", "r3"])
+
+    def test_dangling_job_directory_holds_prune(self) -> None:
+        config = self.root / "current" / "code" / "quartermaster" / "bin" / "guild-config"
+        config.parent.mkdir(parents=True)
+        config.write_text(f"print({str(self.jobs)!r})\n")
+        self.jobs.mkdir()
+        (self.jobs / "review-awaiting-post").symlink_to(self.tmp / "offline", target_is_directory=True)
+
+        pr = self.prune()
+        self.assertNotEqual(pr.returncode, 0, pr.stdout)
+        self.assertEqual(self.releases(), ["r0", "r1", "r2", "r3"])
+
+    def test_unconfigured_personal_install_still_prunes(self) -> None:
+        config = self.root / "current" / "code" / "quartermaster" / "bin" / "guild-config"
+        config.parent.mkdir(parents=True)
+        config.write_text("raise SystemExit(3)\n")
+        pr = self.prune()
+        self.assertEqual(pr.returncode, 0, pr.stderr)
+        self.assertEqual(json.loads(pr.stdout)["removed"], ["r0", "r1"])
+
+    def test_configured_work_host_refuses_to_prune_without_job_root(self) -> None:
+        self.env["WORK_ACCOUNT_CONFIG"] = str(self.tmp / "work-account.json")
+        self.job("review-awaiting-post", "r1")
+
+        pr = self.prune()
+        self.assertNotEqual(pr.returncode, 0, pr.stdout)
+        self.assertEqual(self.releases(), ["r0", "r1", "r2", "r3"])
+
+        config = self.root / "current" / "code" / "quartermaster" / "bin" / "guild-config"
+        config.parent.mkdir(parents=True)
+        config.write_text(f"print({str(self.tmp / 'missing-jobs')!r})\n")
+        pr = self.prune()
+        self.assertNotEqual(pr.returncode, 0, pr.stdout)
+        self.assertEqual(self.releases(), ["r0", "r1", "r2", "r3"])
 
     def test_a_process_below_the_job_dir_keeps_the_release(self) -> None:
         job_dir = self.job("review-nested", "r1")
