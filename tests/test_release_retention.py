@@ -93,6 +93,23 @@ class ReleaseRetentionTest(unittest.TestCase):
         self.assertEqual(removed, ["r1"])
         self.assertEqual(self.releases(), ["r2", "r3"])
 
+    def test_stopped_job_retains_its_release_until_archived(self) -> None:
+        config = self.root / "current" / "code" / "quartermaster" / "bin" / "guild-config"
+        config.parent.mkdir(parents=True)
+        config.write_text(f"print({str(self.jobs)!r})\n")
+        job = self.job("review-awaiting-post", "r1")
+
+        pr = self.prune()
+        self.assertEqual(pr.returncode, 0, pr.stderr)
+        self.assertEqual(json.loads(pr.stdout)["removed"], ["r0"])
+        self.assertEqual(json.loads(pr.stdout)["retained_for_attribution"], ["r1"])
+        self.assertTrue((self.root / "releases" / "r1" / "code" / "conclave" / ".git").is_dir())
+
+        job.rename(self.tmp / "archived-job")
+        pr = self.prune()
+        self.assertEqual(pr.returncode, 0, pr.stderr)
+        self.assertEqual(json.loads(pr.stdout)["removed"], ["r1"])
+
     def test_a_process_below_the_job_dir_keeps_the_release(self) -> None:
         job_dir = self.job("review-nested", "r1")
         (job_dir / "review-source").mkdir()
