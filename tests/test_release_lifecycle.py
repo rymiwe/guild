@@ -135,6 +135,7 @@ class ReleaseLifecycleTest(unittest.TestCase):
             "author_emails": ["author@acme.example"],
             "author_personal_emails": ["author@home.example"],
             "persona_names": ["Robo", "Helper"],
+            "quartermaster": {"jobs": {"root": str(cls.tmp / "jobs")}},
             "bopeep": {
                 "state_dir": str(cls.state_dir),
                 "gate_prefix": "acme-",
