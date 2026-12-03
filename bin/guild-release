@@ -1333,7 +1333,7 @@ def job_baseline_releases(root: Path) -> set[str]:
     releases_dir = (root / "releases").resolve()
     retained: set[str] = set()
     for job in jobs:
-        if job.is_dir() and not job.is_symlink():
+        if job.is_dir():
             retained.update(_baseline_releases(job, releases_dir))
     return retained
 
