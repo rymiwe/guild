@@ -133,6 +133,17 @@ class ReleaseRetentionTest(unittest.TestCase):
         self.assertIn("attribution baseline", pr.stderr)
         self.assertEqual(self.releases(), ["r0", "r1", "r2", "r3"])
 
+    def test_dangling_job_directory_holds_prune(self) -> None:
+        config = self.root / "current" / "code" / "quartermaster" / "bin" / "guild-config"
+        config.parent.mkdir(parents=True)
+        config.write_text(f"print({str(self.jobs)!r})\n")
+        self.jobs.mkdir()
+        (self.jobs / "review-awaiting-post").symlink_to(self.tmp / "offline", target_is_directory=True)
+
+        pr = self.prune()
+        self.assertNotEqual(pr.returncode, 0, pr.stdout)
+        self.assertEqual(self.releases(), ["r0", "r1", "r2", "r3"])
+
     def test_unconfigured_personal_install_still_prunes(self) -> None:
         config = self.root / "current" / "code" / "quartermaster" / "bin" / "guild-config"
         config.parent.mkdir(parents=True)
