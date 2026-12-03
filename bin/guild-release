@@ -1316,6 +1316,9 @@ def job_baseline_releases(root: Path) -> set[str]:
         [sys.executable, str(config), "--org", "-r", "quartermaster.jobs.root"],
         capture_output=True, text=True, timeout=30,
     )
+    if (proc.returncode and not os.environ.get("WORK_ACCOUNT_CONFIG")
+            and not os.path.lexists(Path.home() / ".config" / "work-account" / "config.json")):
+        return set()
     jobs_root = Path(proc.stdout.strip()).expanduser()
     if proc.returncode or not jobs_root.is_absolute():
         raise ReleaseError(f"cannot resolve job root for attribution retention: {proc.stderr.strip()}")
