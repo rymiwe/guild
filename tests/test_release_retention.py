@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -109,6 +110,17 @@ class ReleaseRetentionTest(unittest.TestCase):
         pr = self.prune()
         self.assertEqual(pr.returncode, 0, pr.stderr)
         self.assertEqual(json.loads(pr.stdout)["removed"], ["r1"])
+
+    def test_unconfigured_personal_install_still_prunes(self) -> None:
+        config = self.root / "current" / "code" / "quartermaster" / "bin" / "guild-config"
+        config.parent.mkdir(parents=True)
+        config.write_text("raise SystemExit(3)\n")
+        env = {key: value for key, value in os.environ.items() if key != "WORK_ACCOUNT_CONFIG"}
+        env["HOME"] = str(self.tmp / "personal-home")
+        with patch.dict(os.environ, env, clear=True):
+            pr = self.prune()
+        self.assertEqual(pr.returncode, 0, pr.stderr)
+        self.assertEqual(json.loads(pr.stdout)["removed"], ["r0", "r1"])
 
     def test_a_process_below_the_job_dir_keeps_the_release(self) -> None:
         job_dir = self.job("review-nested", "r1")
