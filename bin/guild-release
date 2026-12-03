@@ -1309,23 +1309,27 @@ def releases_in_use(root: Path) -> dict[str, list[int]]:
 
 
 def job_baseline_releases(root: Path) -> set[str]:
+    work_host = os.environ.get("WORK_ACCOUNT_CONFIG") or os.path.lexists(
+        Path.home() / ".config" / "work-account" / "config.json"
+    )
     config = root / "current" / "code" / "quartermaster" / "bin" / "guild-config"
     if not config.is_file():
+        if work_host:
+            raise ReleaseError(f"cannot resolve job root for attribution retention: missing {config}")
         return set()
-    proc = subprocess.run(
-        [sys.executable, str(config), "--org", "-r", "quartermaster.jobs.root"],
-        capture_output=True, text=True, timeout=30,
-    )
-    if (proc.returncode and not os.environ.get("WORK_ACCOUNT_CONFIG")
-            and not os.path.lexists(Path.home() / ".config" / "work-account" / "config.json")):
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(config), "--org", "-r", "quartermaster.jobs.root"],
+            capture_output=True, text=True, timeout=30,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ReleaseError("timed out resolving job root for attribution retention") from exc
+    if proc.returncode and not work_host:
         return set()
     jobs_root = Path(proc.stdout.strip()).expanduser()
     if proc.returncode or not jobs_root.is_absolute():
         raise ReleaseError(f"cannot resolve job root for attribution retention: {proc.stderr.strip()}")
-    try:
-        jobs = list(jobs_root.iterdir())
-    except FileNotFoundError:
-        return set()
+    jobs = list(jobs_root.iterdir())
     releases_dir = (root / "releases").resolve()
     retained: set[str] = set()
     for job in jobs:
