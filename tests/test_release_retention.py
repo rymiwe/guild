@@ -5,6 +5,7 @@ A job's attribution baseline records every repo the job's git commands touched,
 Guild release checkouts included. The job's end-of-job check fails closed when a
 recorded repo is missing, so prune must keep that release until the job ends,
 even when no process of the job has the release on PATH or in its environment.
+A configured jobs root also keeps the baseline checkable after the job stops.
 """
 from __future__ import annotations
 
@@ -111,6 +112,26 @@ class ReleaseRetentionTest(unittest.TestCase):
         pr = self.prune()
         self.assertEqual(pr.returncode, 0, pr.stderr)
         self.assertEqual(json.loads(pr.stdout)["removed"], ["r1"])
+
+    def test_symlinked_job_keeps_its_release_and_a_malformed_baseline_holds_prune(self) -> None:
+        config = self.root / "current" / "code" / "quartermaster" / "bin" / "guild-config"
+        config.parent.mkdir(parents=True)
+        config.write_text(f"print({str(self.jobs)!r})\n")
+        job = self.job("review-awaiting-post", "r1")
+        relocated = self.tmp / "relocated-job"
+        job.rename(relocated)
+        job.symlink_to(relocated, target_is_directory=True)
+
+        dry = self.prune("--dry-run")
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertEqual(json.loads(dry.stdout)["removed"], ["r0"])
+        self.assertEqual(self.releases(), ["r0", "r1", "r2", "r3"])
+
+        (relocated / ".acme.attribution-baseline.json").write_text("{not json")
+        pr = self.prune()
+        self.assertNotEqual(pr.returncode, 0, pr.stdout)
+        self.assertIn("attribution baseline", pr.stderr)
+        self.assertEqual(self.releases(), ["r0", "r1", "r2", "r3"])
 
     def test_unconfigured_personal_install_still_prunes(self) -> None:
         config = self.root / "current" / "code" / "quartermaster" / "bin" / "guild-config"
