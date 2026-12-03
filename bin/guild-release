@@ -1252,7 +1252,7 @@ def _baseline_releases(job_dir: Path, releases_dir: Path) -> set[str]:
             repos = json.loads(path.read_text(encoding="utf-8"))["repositories"]
             names = [*repos, *(row.get("repo") for row in repos.values())]
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-            raise ReleaseError(f"cannot read attribution baseline {path} of a running job: {exc}") from exc
+            raise ReleaseError(f"cannot read attribution baseline {path} of a job: {exc}") from exc
         rids.update(rid for rid in (_release_of(n, releases_dir) for n in names if isinstance(n, str)) if rid)
     return rids
 
@@ -1308,8 +1308,31 @@ def releases_in_use(root: Path) -> dict[str, list[int]]:
     return {rid: sorted(pids) for rid, pids in sorted(used.items())}
 
 
+def job_baseline_releases(root: Path) -> set[str]:
+    config = root / "current" / "code" / "quartermaster" / "bin" / "guild-config"
+    if not config.is_file():
+        return set()
+    proc = subprocess.run(
+        [sys.executable, str(config), "--org", "-r", "quartermaster.jobs.root"],
+        capture_output=True, text=True, timeout=30,
+    )
+    jobs_root = Path(proc.stdout.strip()).expanduser()
+    if proc.returncode or not jobs_root.is_absolute():
+        raise ReleaseError(f"cannot resolve job root for attribution retention: {proc.stderr.strip()}")
+    try:
+        jobs = list(jobs_root.iterdir())
+    except FileNotFoundError:
+        return set()
+    releases_dir = (root / "releases").resolve()
+    retained: set[str] = set()
+    for job in jobs:
+        if job.is_dir() and not job.is_symlink():
+            retained.update(_baseline_releases(job, releases_dir))
+    return retained
+
+
 def prune_releases(root: Path, *, dry_run: bool = False) -> dict[str, Any]:
-    """Remove each release that is not current, not previous, and not in use.
+    """Remove each release that is not current, not previous, not in use, and has no job baseline.
 
     No new job can bind to such a release: a new job resolves `current`, and
     only a process already bound to a release can start another job on it,
@@ -1317,7 +1340,8 @@ def prune_releases(root: Path, *, dry_run: bool = False) -> dict[str, Any]:
     """
     root = root.resolve()
     st = status_report(root)
-    keep = {st["current"], st["previous"], *st["in_use"]}
+    retained = job_baseline_releases(root) & set(st["releases"])
+    keep = {st["current"], st["previous"], *st["in_use"], *retained}
     removed: list[str] = []
     for rid in st["releases"]:
         if rid in keep:
@@ -1325,7 +1349,7 @@ def prune_releases(root: Path, *, dry_run: bool = False) -> dict[str, Any]:
         if not dry_run:
             shutil.rmtree(root / "releases" / rid)
         removed.append(rid)
-    return {**st, "removed": removed, "dry_run": dry_run}
+    return {**st, "retained_for_attribution": sorted(retained), "removed": removed, "dry_run": dry_run}
 
 
 def status_report(root: Path) -> dict[str, Any]:
