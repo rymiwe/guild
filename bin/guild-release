@@ -30,6 +30,7 @@ import pwd
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -1238,7 +1239,7 @@ def _is_tmux_server(entry: Path, exe: str | None) -> bool:
 BASELINE_GLOB = "*attribution-baseline.json"
 
 
-def _baseline_releases(job_dir: Path, releases_dir: Path) -> set[str]:
+def _baseline_releases(job_dir: Path, releases_dir: Path, *, strict: bool = False) -> set[str]:
     """Release ids named by the attribution baselines in a job dir.
 
     Bridgekeeper's attribution-guard writes <file prefix>attribution-baseline.json
@@ -1247,7 +1248,8 @@ def _baseline_releases(job_dir: Path, releases_dir: Path) -> set[str]:
     unreadable baseline raises: prune cannot tell what it needs.
     """
     rids: set[str] = set()
-    for path in sorted(job_dir.glob(BASELINE_GLOB)):
+    paths = (path for path in job_dir.iterdir() if path.match(BASELINE_GLOB)) if strict else job_dir.glob(BASELINE_GLOB)
+    for path in sorted(paths):
         try:
             repos = json.loads(path.read_text(encoding="utf-8"))["repositories"]
             names = [*repos, *(row.get("repo") for row in repos.values())]
@@ -1333,8 +1335,8 @@ def job_baseline_releases(root: Path) -> set[str]:
     releases_dir = (root / "releases").resolve()
     retained: set[str] = set()
     for job in jobs:
-        if job.is_dir():
-            retained.update(_baseline_releases(job, releases_dir))
+        if stat.S_ISDIR(job.stat().st_mode):
+            retained.update(_baseline_releases(job, releases_dir, strict=True))
     return retained
 
 
