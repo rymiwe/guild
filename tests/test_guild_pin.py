@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -291,6 +292,44 @@ class GuildPinTest(unittest.TestCase):
         out = self.run_pin({**gh, f"repos/acme/guild/commits/{head}/status": "success"}, "--auto")
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("guild-pin: merged https://github.com/acme/guild/pull/40", out.stdout)
+
+    def test_auto_pings_once_when_the_pin_pr_head_waits_an_hour_for_a_test_run(self) -> None:
+        # While GitHub's GraphQL budget is spent, guild-local-ci never runs the pin PR, and nothing else reports it.
+        self.env["GIT_COMMITTER_DATE"] = f"@{int(time.time()) - 61 * 60} +0000"
+        head = self.push_pin_branch("pin/alpha-ccccccc", {**OLD, "alpha": "c" * 40})
+        del self.env["GIT_COMMITTER_DATE"]
+        gh = {"list": self.open_pr("pin/alpha-ccccccc", head, 40), "repos/acme/guild/actions/permissions": "false",
+              f"repos/acme/guild/commits/{head}/status": "", "merge": ""}
+        for _ in range(2):
+            out = self.run_pin(gh, "--auto")
+            self.assertEqual(out.returncode, 1, out.stderr)
+            self.assertIn(f"guild-pin: pin PR https://github.com/acme/guild/pull/40 has waited over an hour for a "
+                          f"passing test run on {head[:7]}; journalctl --user -u guild-local-ci shows its runs; "
+                          f"{RERUN} guild {head}", out.stderr)
+        self.assertFalse([c for c in self.gh_calls() if c.startswith(("pr merge", "pr close"))])
+        self.assertEqual(len(self.notifications()), 1, self.notifications())
+        self.assertIn(f"guild-pin FAILED guild-pin: pin PR https://github.com/acme/guild/pull/40 has waited over an "
+                      f"hour for a passing test run on {head[:7]}", self.notifications()[0])
+
+        # The run it was waiting for passes, and the next run merges.
+        out = self.run_pin({**gh, f"repos/acme/guild/commits/{head}/status": "success"}, "--auto")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("guild-pin: merged https://github.com/acme/guild/pull/40", out.stdout)
+
+    def test_auto_wait_ping_points_at_ci_while_actions_is_on(self) -> None:
+        # With Actions on, CI checks gate the merge, so a guild-local-ci rerun would not unblock it.
+        self.env["GIT_COMMITTER_DATE"] = f"@{int(time.time()) - 61 * 60} +0000"
+        head = self.push_pin_branch("pin/alpha-ccccccc", {**OLD, "alpha": "c" * 40})
+        del self.env["GIT_COMMITTER_DATE"]
+        gh = {"list": self.open_pr("pin/alpha-ccccccc", head, 40), "repos/acme/guild/actions/permissions": "true",
+              "checks": "[]"}
+        out = self.run_pin(gh, "--auto")
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertIn(f"guild-pin: pin PR https://github.com/acme/guild/pull/40 has waited over an hour for a "
+                      f"passing test run on {head[:7]}; gh pr checks https://github.com/acme/guild/pull/40 shows "
+                      f"its CI", out.stderr)
+        self.assertNotIn("guild-local-ci", out.stderr)
+        self.assertEqual(len(self.notifications()), 1, self.notifications())
 
     def test_actions_on_pin_pr_without_checks_stays_open_until_ci_workflow_checks_pass(self) -> None:
         self.env["GUILD_PIN_CHECK_TRIES"] = "1"

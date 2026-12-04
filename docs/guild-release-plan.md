@@ -82,6 +82,14 @@ Check the launcher version: `~/.local/share/guild/current/code/quartermaster` mu
 2. CI checks out every pin and runs the release and contract test suites.
 3. Within 15 minutes of CI passing, Surface's `guild-update.timer` builds and activates `g-<sha12>` and restarts `bopeep-watch`.
 4. On BLD (where `guild-exec` runs directly from `~/code/<tool>`), `guild-host-sync.timer` runs `bin/guild-host-sync` every 15 minutes to fast-forward `guild`, `roster` checkouts, and `pstack`, and `try-restart` `orderly.service` when `orderly` advances.
+5. On the Surface, `guild-pstack-sync.timer` runs the deployed `bin/guild-host-sync` every 15 minutes on pstack alone (`GUILD_SYNC_REPOS`). It leaves the Surface's `~/code/<tool>` checkouts alone, because Surface tools run from the release.
+
+On both hosts, each pstack sync runs quartermaster's `install.sh --pstack-links`, so Codex, Antigravity and cursor-agent see a skill pstack added or removed. On the Surface that `install.sh` comes from the active release. Enable the Surface timer once:
+
+```bash
+systemctl --user link ~/.local/share/guild/src/systemd/guild-pstack-sync.service ~/.local/share/guild/src/systemd/guild-pstack-sync.timer
+systemctl --user enable --now guild-pstack-sync.timer
+```
 
 ## Event wakeups
 
@@ -109,7 +117,7 @@ While Actions is off on a repo, a `local-tests` commit status stands in for its 
 4. The updater installs the merge commit on the head's pass. If main still moved in the moment before the merge, the trees differ and the updater waits: run `bin/guild-local-pass guild SHA -- scripts/local-suite` on the merge commit.
 5. A commit pushed straight to Guild main needs that same run by hand before the Surface installs it.
 
-A failed run is not retried, so its head waits for a person. `guild-pin --auto` sends one ping for a failed run on a member head or on the open pin PR head, and exits 1 on each run until it clears. It reads member heads only while no pin PR is open, so a failed member head pings once that PR merges or closes. The ping names the run's log, `~/.local/state/guild/local-ci/<repo>-<sha12>.log`, and the rerun: `systemd-run --user --scope --quiet guild-exec guild bin/guild-local-ci REPO SHA`. That form runs REPO's suite on that full commit SHA the way the timer does, whatever status the commit carries, and replaces the status. Run a suite by hand from its own scope, as that command does: inside a T3 agent's scope, quartermaster's `job-launch` wraps tmux in `systemd-run --user`, which fails in a clean env.
+A failed run is not retried, so its head waits for a person. `guild-pin --auto` sends one ping for a failed run on a member head or on the open pin PR head, and exits 1 on each run until it clears. It reads member heads only while no pin PR is open, so a failed member head pings once that PR merges or closes. The ping names the run's log, `~/.local/state/guild/local-ci/<repo>-<sha12>.log`, and the rerun: `systemd-run --user --scope --quiet guild-exec guild bin/guild-local-ci REPO SHA`. That form runs REPO's suite on that full commit SHA the way the timer does, whatever status the commit carries, and replaces the status. An open pin PR head that has waited over an hour from its commit for a passing run pings the same way. That ping names the rerun and `journalctl --user -u guild-local-ci` in place of a log, since a run that never started, as when guild-local-ci cannot read GitHub, has none. Run a suite by hand from its own scope, as that command does: inside a T3 agent's scope, quartermaster's `job-launch` wraps tmux in `systemd-run --user`, which fails in a clean env.
 
 `scripts/local-suite` runs the test steps of `ci.yml` against the pinned members. `tests/test_guild_local_pass.py` fails when the two lists drift. An updater older than this gate cannot install a commit without CI, so the first release with the gate was installed by running its own `bin/guild-update` once by hand on the Surface.
 

@@ -24,8 +24,10 @@ pin/* PR whose head passed and otherwise skips while one is open, exits 0 while 
 retries fetch errors quietly until the eighth in a row, and sends one
 `job-notify --send` ping per failure key. A failed local-tests run on a member
 head or on the open pin PR head is such a failure, since guild-local-ci never
-reruns it: its ping names the run's log and the command that reruns it. Member
-heads are read only while no pin PR is open.
+reruns it: its ping names the run's log and the command that reruns it. An open
+pin PR head that has waited over an hour from its commit for a passing test run
+is one too, since nothing else reports a run that never started. Member heads
+are read only while no pin PR is open.
 """
 from __future__ import annotations
 
@@ -54,6 +56,8 @@ CHECKS_APPEAR_SECONDS = 5
 TRANSIENT_LIMIT = 8
 LOCAL_CONTEXT = "local-tests"
 RED = {"failure", "error"}
+# From 2026-11-27 to 2026-12-04 a pin PR head got its first local-tests result at most 48 minutes after its commit.
+WAIT_LIMIT_SECONDS = 60 * 60
 
 
 @dataclass
@@ -245,9 +249,12 @@ def red_run(repo: str, sha: str, state: str) -> str:
     """A failed local-tests run, with the log guild-local-ci kept of it and the command that reruns it."""
     xdg = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
     log = Path(xdg) / "guild" / "local-ci" / f"{repo}-{sha[:12]}.log"
+    return f"local-tests {state}; log {log}; {rerun(repo, sha)}"
+
+
+def rerun(repo: str, sha: str) -> str:
     # Its own scope: inside a T3 agent's scope, quartermaster's job tests cannot reach the user bus.
-    return (f"local-tests {state}; log {log}; "
-            f"rerun: systemd-run --user --scope --quiet guild-exec guild bin/guild-local-ci {repo} {sha}")
+    return f"rerun: systemd-run --user --scope --quiet guild-exec guild bin/guild-local-ci {repo} {sha}"
 
 
 def report(org: str, moves: list[Move]) -> str:
@@ -394,8 +401,16 @@ def main(argv: list[str]) -> int:
                     notify_once(state_dir, f"pin-pr-{head[:12]}", msg)
                     return 1
                 if state != "success":
-                    print(f"guild-pin: open pin PR already exists: {url}")
-                    return 0
+                    # guild-pin commits the head just before it opens the PR, and base_moved fetched it.
+                    if time.time() - int(sh("git", "show", "-s", "--format=%ct", head)) < WAIT_LIMIT_SECONDS:
+                        print(f"guild-pin: open pin PR already exists: {url}")
+                        return 0
+                    how = (f"gh pr checks {url} shows its CI" if actions_on(slug) else
+                           f"journalctl --user -u guild-local-ci shows its runs; {rerun(slug.split('/', 1)[1], head)}")
+                    msg = f"guild-pin: pin PR {url} has waited over an hour for a passing test run on {head[:7]}; {how}"
+                    print(msg, file=sys.stderr)
+                    notify_once(state_dir, f"pin-pr-wait-{head[:12]}", msg)
+                    return 1
                 sh("gh", "pr", "merge", url, "--merge", "--match-head-commit", head)
                 delete_remote_branch(str(pr["headRefName"]))
                 print(f"guild-pin: merged {url}")
