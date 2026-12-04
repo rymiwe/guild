@@ -8,6 +8,12 @@ Syncs the Guild checkout, every tool checkout named in `roster`, and `pstack`
 clean and on that branch. Restarts `orderly.service` (`try-restart`) when the
 `orderly` checkout advances, and sends one `job-notify --send` ping per failure
 key until the failure clears.
+
+After each sync of a checkout named `pstack`, runs quartermaster's
+`install.sh --pstack-links` ($QUARTERMASTER_HOME, default ~/code/quartermaster)
+so Codex, Antigravity and cursor-agent see skills pstack added or removed.
+`GUILD_SYNC_REPOS` (colon-separated paths) replaces the repo list; the Surface's
+`guild-pstack-sync` unit sets it to pstack alone.
 """
 from __future__ import annotations
 
@@ -147,6 +153,17 @@ def main(argv: list[str]) -> int:
                 active_keys.add(key)
                 notify_once(sdir, key, msg)
                 continue
+            if repo.name == "pstack":
+                qm = Path(os.environ.get("QUARTERMASTER_HOME", Path.home() / "code" / "quartermaster"))
+                res = subprocess.run(["sh", str(qm / "install.sh"), "--pstack-links"],
+                                     capture_output=True, text=True)
+                if res.returncode != 0:
+                    key = "pstack-links"
+                    tail = " ".join((res.stdout + res.stderr).strip().splitlines()[-3:])
+                    err = f"{qm}/install.sh --pstack-links failed: {tail}"
+                    print(f"guild-host-sync: {err}", file=sys.stderr)
+                    active_keys.add(key)
+                    notify_once(sdir, key, err)
             if advanced and repo.name == "orderly" and restart_unit:
                 sc = shutil.which("systemctl")
                 if sc:

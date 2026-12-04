@@ -116,6 +116,49 @@ class GuildHostSyncTest(unittest.TestCase):
         self.assertEqual(self.run_sync().returncode, 0)
         self.assertEqual(list((self.tmp / "state" / "pinged").iterdir()), [])
 
+    def _fake_quartermaster(self, exit_code: int) -> Path:
+        qm = self.tmp / "quartermaster"
+        qm.mkdir(exist_ok=True)
+        (qm / "install.sh").write_text(
+            f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$INSTALL_LOG\"\nexit {exit_code}\n", encoding="utf-8")
+        (qm / "install.sh").chmod(0o755)
+        self.env["QUARTERMASTER_HOME"] = str(qm)
+        self.env["INSTALL_LOG"] = str(self.tmp / "install.log")
+        return qm
+
+    def install_calls(self) -> list[str]:
+        p = self.tmp / "install.log"
+        return p.read_text().splitlines() if p.exists() else []
+
+    def test_refreshes_pstack_skill_links_after_each_pstack_sync(self) -> None:
+        pstack = self._make_repo("pstack", "main")
+        self.env["GUILD_SYNC_REPOS"] = str(pstack)
+        self._fake_quartermaster(0)
+        self._push_commit("pstack", "main", "v2\n")
+
+        res = self.run_sync()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.install_calls(), ["--pstack-links"])
+        self.assertEqual(self.run_sync().returncode, 0)
+        self.assertEqual(self.install_calls(), ["--pstack-links"] * 2, "an up-to-date pstack still gets its links checked")
+
+        self.env["GUILD_SYNC_REPOS"] = f"{self.guild_repo}:{self.orderly_repo}"
+        self.assertEqual(self.run_sync().returncode, 0)
+        self.assertEqual(len(self.install_calls()), 2, "no link refresh without pstack")
+
+    def test_failed_pstack_link_refresh_pings_once_and_clears(self) -> None:
+        pstack = self._make_repo("pstack", "main")
+        self.env["GUILD_SYNC_REPOS"] = str(pstack)
+        qm = self._fake_quartermaster(1)
+        self.assertEqual(self.run_sync().returncode, 1)
+        self.assertEqual(self.run_sync().returncode, 1)
+        self.assertEqual(len(self.notifications()), 1)
+        self.assertIn("--pstack-links failed", self.notifications()[0])
+
+        (qm / "install.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        self.assertEqual(self.run_sync().returncode, 0)
+        self.assertEqual(list((self.tmp / "state" / "pinged").iterdir()), [])
+
     def test_skips_when_locked(self) -> None:
         sdir = self.tmp / "state"
         sdir.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,12 @@
+[Unit]
+Description=Fast-forward the pstack checkout and refresh its skill links
+
+[Service]
+Type=oneshot
+TimeoutStartSec=5min
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# pstack alone: Surface tools run from the Guild release, not from ~/code/<tool>.
+Environment=GUILD_SYNC_REPOS=%h/code/cursor-plugins/pstack
+Environment=GUILD_HOST_SYNC_STATE_DIR=%h/.local/state/guild/pstack-sync-state
+Environment=QUARTERMASTER_HOME=%h/.local/share/guild/current/code/quartermaster
+ExecStart=%h/.local/share/guild/src/bin/guild-host-sync

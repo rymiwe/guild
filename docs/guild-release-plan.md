@@ -82,6 +82,14 @@ Check the launcher version: `~/.local/share/guild/current/code/quartermaster` mu
 2. CI checks out every pin and runs the release and contract test suites.
 3. Within 15 minutes of CI passing, Surface's `guild-update.timer` builds and activates `g-<sha12>` and restarts `bopeep-watch`.
 4. On BLD (where `guild-exec` runs directly from `~/code/<tool>`), `guild-host-sync.timer` runs `bin/guild-host-sync` every 15 minutes to fast-forward `guild`, `roster` checkouts, and `pstack`, and `try-restart` `orderly.service` when `orderly` advances.
+5. On the Surface, `guild-pstack-sync.timer` runs the deployed `bin/guild-host-sync` every 15 minutes on pstack alone (`GUILD_SYNC_REPOS`). It leaves the Surface's `~/code/<tool>` checkouts alone, because Surface tools run from the release.
+
+On both hosts, each pstack sync runs quartermaster's `install.sh --pstack-links`, so Codex, Antigravity and cursor-agent see a skill pstack added or removed. On the Surface that `install.sh` comes from the active release. Enable the Surface timer once:
+
+```bash
+systemctl --user link ~/.local/share/guild/src/systemd/guild-pstack-sync.service ~/.local/share/guild/src/systemd/guild-pstack-sync.timer
+systemctl --user enable --now guild-pstack-sync.timer
+```
 
 ## When GitHub Actions is off
 
