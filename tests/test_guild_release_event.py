@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -29,6 +30,14 @@ print(data[key])
 STUB_STEP = """#!/bin/sh
 printf '%s\\n' "$*" >> "$WAKE_LOG"
 """
+
+
+def member_push_gh(sha: str, *, actions: bool = False, statuses: list | None = None) -> dict:
+    return {
+        f"repos/acme/conclave/commits/main": json.dumps({"sha": sha, "parents": []}),
+        "repos/acme/conclave/actions/permissions": json.dumps({"enabled": actions}),
+        f"repos/acme/conclave/commits/{sha}/status": json.dumps({"statuses": statuses or []}),
+    }
 
 
 class ReleaseEventTest(unittest.TestCase):
@@ -84,7 +93,7 @@ class ReleaseEventTest(unittest.TestCase):
 
     def test_member_merge_then_pass_then_pin_merge_wakes_each_step_once(self) -> None:
         push = self.send("push", {"ref": "refs/heads/main", "after": HEAD, "repository": self.repo_of("conclave")},
-                         gh={f"repos/acme/conclave/commits/main": json.dumps({"sha": HEAD, "parents": []})})
+                         gh=member_push_gh(HEAD))
         self.assertEqual(push.returncode, 0, push.stderr)
         self.assertEqual(self.woke(), [f"conclave {HEAD}"])
 
@@ -146,7 +155,7 @@ class ReleaseEventTest(unittest.TestCase):
     def test_a_failed_step_can_be_delivered_again(self) -> None:
         (self.repo / "bin" / "guild-local-ci").write_text("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$WAKE_LOG\"\nexit 1\n")
         body = {"ref": "refs/heads/main", "after": HEAD, "repository": self.repo_of("conclave")}
-        gh = {f"repos/acme/conclave/commits/main": json.dumps({"sha": HEAD, "parents": []})}
+        gh = member_push_gh(HEAD)
         first = self.send("push", body, gh=gh)
         self.assertEqual(first.returncode, 1, first.stderr)
         second = self.send("push", body, gh=gh)
@@ -155,7 +164,7 @@ class ReleaseEventTest(unittest.TestCase):
 
     def test_unset_steps_and_a_bad_signature_start_nothing(self) -> None:
         body = {"ref": "refs/heads/main", "after": HEAD, "repository": self.repo_of("conclave")}
-        gh = {f"repos/acme/conclave/commits/main": json.dumps({"sha": HEAD, "parents": []})}
+        gh = member_push_gh(HEAD)
         quiet = self.send("push", body, delivery="delivery-quiet", gh=gh, GUILD_RELEASE_EVENT_STEPS="")
         self.assertEqual(quiet.returncode, 0, quiet.stderr)
         self.assertIn("not enabled", quiet.stdout)
@@ -177,6 +186,55 @@ class ReleaseEventTest(unittest.TestCase):
                             GUILD_EVENT_AUTHENTICATED="", GUILD_EVENT_SIGNATURE="sha256=00")
         self.assertEqual(refused.returncode, 2, refused.stderr)
         self.assertEqual(self.woke(), [f"conclave {HEAD}"])
+
+    def test_a_push_does_not_start_when_actions_are_on_or_a_status_exists(self) -> None:
+        body = {"ref": "refs/heads/main", "after": HEAD, "repository": self.repo_of("conclave")}
+        actions = self.send("push", body, delivery="delivery-actions", gh=member_push_gh(HEAD, actions=True))
+        self.assertEqual(actions.returncode, 0, actions.stderr)
+        self.assertIn("nothing to wake", actions.stdout)
+        self.assertEqual(self.woke(), [])
+
+        posted = self.send("push", body, delivery="delivery-status", gh=member_push_gh(
+            HEAD, statuses=[{"context": "local-tests", "state": "success"}]))
+        self.assertEqual(posted.returncode, 0, posted.stderr)
+        self.assertIn("nothing to wake", posted.stdout)
+        self.assertEqual(self.woke(), [])
+
+        started = self.send("push", body, delivery="delivery-start", gh=member_push_gh(HEAD))
+        self.assertEqual(started.returncode, 0, started.stderr)
+        self.assertEqual(self.woke(), [f"conclave {HEAD}"])
+
+    def test_a_non_ascii_signature_is_refused(self) -> None:
+        body = {"ref": "refs/heads/main", "after": HEAD, "repository": self.repo_of("conclave")}
+        raw = json.dumps(body).encode()
+        (self.tmp / "gh.json").write_text("{}")
+        env = {**self.env, "GUILD_EVENT_NAME": "push", "GUILD_EVENT_DELIVERY": "delivery-nonascii",
+               "GUILD_EVENT_AUTHENTICATED": "", "GUILD_GITHUB_WEBHOOK_SECRET": "test-secret",
+               "GUILD_EVENT_SIGNATURE": "sha256=é"}
+        done = subprocess.run([str(self.repo / "bin" / "guild-release-event")], cwd=self.repo, env=env,
+                              input=raw, capture_output=True)
+        self.assertEqual(done.returncode, 2, done.stderr)
+        self.assertNotIn(b"Traceback", done.stderr)
+        self.assertEqual(self.woke(), [])
+
+    def test_a_week_old_delivery_marker_is_removed(self) -> None:
+        deliveries = self.tmp / "event-state" / "deliveries"
+        deliveries.mkdir(parents=True)
+        old = deliveries / "delivery-old"
+        recent = deliveries / "delivery-recent"
+        old.write_text("push\n")
+        recent.write_text("push\n")
+        now = time.time()
+        week = 7 * 24 * 60 * 60
+        os.utime(old, (now - week - 60, now - week - 60))
+        os.utime(recent, (now - 60, now - 60))
+        body = {"repository": {"name": "other", "full_name": "acme/other", "default_branch": "main"}}
+        done = self.send("push", body, delivery="delivery-new", gh={})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        names = {path.name for path in deliveries.iterdir()}
+        self.assertNotIn("delivery-old", names)
+        self.assertIn("delivery-recent", names)
+        self.assertIn("delivery-new", names)
 
 
 if __name__ == "__main__":
