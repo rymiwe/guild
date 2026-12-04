@@ -293,6 +293,21 @@ class GuildPinTest(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("guild-pin: merged https://github.com/acme/guild/pull/40", out.stdout)
 
+    def test_auto_wait_ping_points_at_ci_while_actions_is_on(self) -> None:
+        # With Actions on, CI checks gate the merge, so a guild-local-ci rerun would not unblock it.
+        self.env["GIT_COMMITTER_DATE"] = f"@{int(time.time()) - 61 * 60} +0000"
+        head = self.push_pin_branch("pin/alpha-ccccccc", {**OLD, "alpha": "c" * 40})
+        del self.env["GIT_COMMITTER_DATE"]
+        gh = {"list": self.open_pr("pin/alpha-ccccccc", head, 40), "repos/acme/guild/actions/permissions": "true",
+              "checks": "[]"}
+        out = self.run_pin(gh, "--auto")
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertIn(f"guild-pin: pin PR https://github.com/acme/guild/pull/40 has waited over an hour for a "
+                      f"passing test run on {head[:7]}; gh pr checks https://github.com/acme/guild/pull/40 shows "
+                      f"its CI", out.stderr)
+        self.assertNotIn("guild-local-ci", out.stderr)
+        self.assertEqual(len(self.notifications()), 1, self.notifications())
+
     def test_actions_on_pin_pr_without_checks_stays_open_until_ci_workflow_checks_pass(self) -> None:
         self.env["GUILD_PIN_CHECK_TRIES"] = "1"
         gh = {**self.apply_fixture([["", 1]]), "list": "[]", "repos/acme/beta/commits/HEAD": OLD["beta"]}
