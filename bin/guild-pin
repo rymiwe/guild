@@ -374,9 +374,9 @@ def main(argv: list[str]) -> int:
                     if time.time() - int(sh("git", "show", "-s", "--format=%ct", head)) < WAIT_LIMIT_SECONDS:
                         print(f"guild-pin: open pin PR already exists: {url}")
                         return 0
-                    msg = (f"guild-pin: pin PR {url} has waited over an hour for a passing test run on {head[:7]}; "
-                           f"journalctl --user -u guild-local-ci shows its runs; "
-                           f"{rerun(slug.split('/', 1)[1], head)}")
+                    how = (f"gh pr checks {url} shows its CI" if actions_on(slug) else
+                           f"journalctl --user -u guild-local-ci shows its runs; {rerun(slug.split('/', 1)[1], head)}")
+                    msg = f"guild-pin: pin PR {url} has waited over an hour for a passing test run on {head[:7]}; {how}"
                     print(msg, file=sys.stderr)
                     notify_once(state_dir, f"pin-pr-wait-{head[:12]}", msg)
                     return 1
