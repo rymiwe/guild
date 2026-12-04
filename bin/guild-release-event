@@ -1,0 +1,276 @@
+#!/usr/bin/env python3
+"""Wake one Guild release step from an authenticated GitHub event.
+
+usage: guild-release-event
+
+The raw body is stdin. $GITHUB_EVENT_NAME or $GUILD_EVENT_NAME names the
+event. $GITHUB_DELIVERY or $GUILD_EVENT_DELIVERY is the delivery id.
+
+The host ingress sets GUILD_EVENT_AUTHENTICATED=1 after it has checked the
+signature. Without that flag, GUILD_GITHUB_WEBHOOK_SECRET must match
+$GUILD_EVENT_SIGNATURE (`sha256=<hex>` or the hex). Otherwise the command
+exits 2 and starts nothing.
+
+GUILD_RELEASE_EVENT_STEPS lists the steps this host may run: local-ci, pin,
+update. Unset or empty, a verified event is recorded and no step starts, so
+installing the command does not publish a release.
+
+An event is a wakeup. The step commands read live GitHub state and keep their
+locks. This command also checks the live commit before it starts one:
+
+  push of a pinned member's default branch, still that branch's head
+    -> guild-local-ci MEMBER SHA
+  local-tests success, or a successful check, on that live head
+    -> guild-pin --auto
+  the same pass on the live head of an open pin/* pull in this Guild repo
+    -> guild-pin --auto
+  a pin/* pull merged into Guild's default branch, when that merge commit is
+    the live head and the pull head is a parent (or is the head)
+    -> guild-update
+  a local-tests success or successful check on Guild's live default head
+    -> guild-update
+
+A repeated delivery, a commit that is no longer the live head, and a fork
+pull do nothing. The pin, local-ci, and update timers remain the fallback.
+"""
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import hmac
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+MAIN_REF = "refs/guild-release-event/main"
+SHA = re.compile(r"[0-9a-f]{40}")
+STEPS = {"local-ci", "pin", "update"}
+
+
+def sh(*cmd: str) -> str:
+    out = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    if out.returncode != 0:
+        raise RuntimeError(f"guild-release-event: {' '.join(cmd)} failed: {out.stderr.strip()}")
+    return out.stdout.strip()
+
+
+def origin() -> tuple[str, str]:
+    url = sh("git", "config", "--get", "remote.origin.url")
+    match = re.search(r"github\.com[:/]+([^/]+)/([^/]+?)(?:\.git)?$", url)
+    if not match:
+        raise RuntimeError(f"guild-release-event: origin is not on GitHub: {url}")
+    return match.group(1), match.group(2)
+
+
+def pins() -> dict[str, str]:
+    sh("git", "fetch", "-q", "--no-write-fetch-head", "--refmap=", "origin", f"+refs/heads/main:{MAIN_REF}")
+    return json.loads(sh("git", "show", f"{MAIN_REF}:tests/member-pins.json"))
+
+
+def gh_json(path: str) -> dict | list:
+    data = json.loads(sh("gh", "api", path) or "null")
+    if data is None:
+        raise RuntimeError(f"guild-release-event: empty response for {path}")
+    return data
+
+
+def live_commit(slug: str, branch: str) -> dict:
+    data = gh_json(f"repos/{slug}/commits/{branch}")
+    if not isinstance(data, dict) or not SHA.fullmatch(str(data.get("sha") or "")):
+        raise RuntimeError(f"guild-release-event: no commit for {slug} {branch}")
+    return data
+
+
+def open_pin_heads(slug: str) -> list[str]:
+    heads: list[str] = []
+    page = 1
+    while True:
+        batch = gh_json(f"repos/{slug}/pulls?state=open&per_page=100&page={page}")
+        if not isinstance(batch, list):
+            raise RuntimeError(f"guild-release-event: open pulls for {slug} were not a list")
+        for pr in batch:
+            head = pr.get("head") or {}
+            ref = str(head.get("ref") or "")
+            repo = str((head.get("repo") or {}).get("full_name") or "")
+            sha = str(head.get("sha") or "")
+            if ref.startswith("pin/") and repo == slug and SHA.fullmatch(sha):
+                heads.append(sha)
+        if len(batch) < 100:
+            return heads
+        page += 1
+
+
+def authenticated(body: bytes) -> bool:
+    if os.environ.get("GUILD_EVENT_AUTHENTICATED") == "1":
+        return True
+    secret = os.environ.get("GUILD_GITHUB_WEBHOOK_SECRET") or ""
+    signature = os.environ.get("GUILD_EVENT_SIGNATURE") or ""
+    if not secret or not signature:
+        return False
+    digest = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+    presented = signature.removeprefix("sha256=")
+    return hmac.compare_digest(digest, presented)
+
+
+def enabled() -> set[str]:
+    raw = os.environ.get("GUILD_RELEASE_EVENT_STEPS") or ""
+    return {part for part in raw.replace(" ", "").split(",") if part in STEPS}
+
+
+def decide(event_name: str, payload: dict, owner: str, guild: str, member_pins: dict[str, str]
+           ) -> tuple[str, list[str]] | None:
+    repo = payload.get("repository") or {}
+    name = str(repo.get("name") or "")
+    full = str(repo.get("full_name") or "")
+    if not full.startswith(owner + "/"):
+        return None
+    default = str(repo.get("default_branch") or "")
+    if not default:
+        return None
+    slug = full
+    if event_name == "push":
+        return member_push(payload, name, slug, default, member_pins)
+    if event_name == "status":
+        if payload.get("context") != "local-tests" or payload.get("state") != "success":
+            return None
+        return passed(name, slug, default, str(payload.get("sha") or ""), guild, member_pins)
+    if event_name == "check_run":
+        run = payload.get("check_run") or {}
+        if payload.get("action") != "completed" or run.get("conclusion") != "success":
+            return None
+        return passed(name, slug, default, str(run.get("head_sha") or ""), guild, member_pins)
+    if event_name == "pull_request":
+        return pin_merged(payload, name, slug, default, guild)
+    return None
+
+
+def member_push(payload: dict, name: str, slug: str, default: str, member_pins: dict[str, str]
+                ) -> tuple[str, list[str]] | None:
+    if payload.get("deleted") or payload.get("ref") != f"refs/heads/{default}":
+        return None
+    sha = str(payload.get("after") or "")
+    if name not in member_pins or not SHA.fullmatch(sha):
+        return None
+    if str(live_commit(slug, default).get("sha")) != sha:
+        return None
+    return ("local-ci", [name, sha])
+
+
+def passed(name: str, slug: str, default: str, sha: str, guild: str, member_pins: dict[str, str]
+           ) -> tuple[str, list[str]] | None:
+    if not SHA.fullmatch(sha):
+        return None
+    if name == guild:
+        if str(live_commit(slug, default).get("sha")) == sha:
+            return ("update", [])
+        if sha in open_pin_heads(slug):
+            return ("pin", [])
+        return None
+    if name in member_pins and str(live_commit(slug, default).get("sha")) == sha:
+        return ("pin", [])
+    return None
+
+
+def pin_merged(payload: dict, name: str, slug: str, default: str, guild: str
+               ) -> tuple[str, list[str]] | None:
+    if name != guild or payload.get("action") != "closed":
+        return None
+    pr = payload.get("pull_request") or {}
+    if not pr.get("merged"):
+        return None
+    head = pr.get("head") or {}
+    base = pr.get("base") or {}
+    if not str(head.get("ref") or "").startswith("pin/") or str(base.get("ref") or "") != default:
+        return None
+    merge_sha = str(pr.get("merge_commit_sha") or "")
+    head_sha = str(head.get("sha") or "")
+    if not SHA.fullmatch(merge_sha) or not SHA.fullmatch(head_sha):
+        return None
+    live = live_commit(slug, default)
+    parents = [str(p.get("sha") or "") for p in live.get("parents") or []]
+    if live.get("sha") != merge_sha:
+        return None
+    if head_sha not in parents and head_sha != live.get("sha"):
+        return None
+    return ("update", [])
+
+
+def state_dir() -> Path:
+    env = os.environ.get("GUILD_RELEASE_EVENT_STATE")
+    if env:
+        return Path(env)
+    xdg = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+    return Path(xdg) / "guild" / "release-event"
+
+
+def run_step(step: str, args: list[str]) -> int:
+    if step == "local-ci":
+        cmd = [str(ROOT / "bin" / "guild-local-ci"), *args]
+    elif step == "pin":
+        cmd = [str(ROOT / "bin" / "guild-pin"), "--auto"]
+    else:
+        cmd = [str(ROOT / "bin" / "guild-update")]
+    done = subprocess.run(cmd, cwd=ROOT)
+    return done.returncode
+
+
+def main() -> int:
+    body = sys.stdin.buffer.read()
+    if not authenticated(body):
+        print("guild-release-event: event was not authenticated", file=sys.stderr)
+        return 2
+    event_name = os.environ.get("GITHUB_EVENT_NAME") or os.environ.get("GUILD_EVENT_NAME") or ""
+    delivery = os.environ.get("GITHUB_DELIVERY") or os.environ.get("GUILD_EVENT_DELIVERY") or ""
+    if not event_name or not delivery or not re.fullmatch(r"[A-Za-z0-9._-]{8,128}", delivery):
+        print("guild-release-event: event name and delivery id are required", file=sys.stderr)
+        return 2
+    try:
+        payload = json.loads(body or b"null")
+    except json.JSONDecodeError:
+        print("guild-release-event: body is not JSON", file=sys.stderr)
+        return 2
+    if not isinstance(payload, dict):
+        print("guild-release-event: body is not an object", file=sys.stderr)
+        return 2
+
+    directory = state_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    with open(directory / "lock", "w", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        seen = directory / "deliveries" / delivery
+        if seen.exists():
+            print(f"guild-release-event: duplicate delivery {delivery}")
+            return 0
+        try:
+            owner, guild = origin()
+            action = decide(event_name, payload, owner, guild, pins())
+        except RuntimeError as exc:
+            print(exc, file=sys.stderr)
+            return 1
+        seen.parent.mkdir(parents=True, exist_ok=True)
+
+        def remember() -> None:
+            seen.write_text(event_name + "\n", encoding="utf-8")
+
+        if action is None:
+            remember()
+            print("guild-release-event: nothing to wake")
+            return 0
+        step, args = action
+        if step not in enabled():
+            remember()
+            print(f"guild-release-event: {step} is not enabled on this host")
+            return 0
+        print(f"guild-release-event: {step} {' '.join(args)}".rstrip())
+        code = run_step(step, args)
+        if code == 0:
+            remember()
+        return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

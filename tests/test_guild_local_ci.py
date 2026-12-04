@@ -11,6 +11,19 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def rest_pulls(raw: str) -> str:
+    rows = []
+    for pr in json.loads(raw or "[]"):
+        rows.append({
+            "head": {
+                "ref": pr.get("headRefName"),
+                "sha": pr.get("headRefOid"),
+                "repo": {"full_name": "fork/guild" if pr.get("isCrossRepository") else "acme/guild"},
+            }
+        })
+    return json.dumps(rows)
 PINS = {"quartermaster": "a" * 40, "conclave": "b" * 40, "bopeep": "c" * 40}
 STUB_GH = """#!/usr/bin/env python3
 import json, os, sys
@@ -62,6 +75,8 @@ class GuildLocalCiTest(unittest.TestCase):
         return out.stdout
 
     def run_ci(self, gh: dict, *args: str) -> subprocess.CompletedProcess:
+        if "list" in gh:
+            gh["repos/acme/guild/pulls?state=open&per_page=100&page=1"] = rest_pulls(gh.pop("list"))
         (self.tmp / "gh.json").write_text(json.dumps(gh))
         return subprocess.run([str(self.repo / "bin" / "guild-local-ci"), *args], cwd=self.tmp, env=self.env,
                               capture_output=True, text=True)
@@ -99,6 +114,21 @@ class GuildLocalCiTest(unittest.TestCase):
         self.assertTrue(runs[1].endswith("-- scripts/local-suite"), runs[1])
         log = self.tmp / "state" / "guild" / "local-ci" / f"quartermaster-{'d' * 12}.log"
         self.assertEqual(log.read_text(), "ok\n")
+
+    def test_a_pin_head_on_the_next_page_runs_and_a_fork_does_not(self) -> None:
+        pr_head = "e" * 40
+        page = [{"head": {"ref": "feature", "sha": "f" * 40, "repo": {"full_name": "acme/guild"}}}] * 99
+        page.append({"head": {"ref": "pin/from-a-fork", "sha": "1" * 40, "repo": {"full_name": "fork/guild"}}})
+        gh = self.fixture()
+        del gh["list"]
+        gh["repos/acme/guild/pulls?state=open&per_page=100&page=1"] = json.dumps(page)
+        gh["repos/acme/guild/pulls?state=open&per_page=100&page=2"] = json.dumps([
+            {"head": {"ref": "pin/quartermaster-ddddddd", "sha": pr_head, "repo": {"full_name": "acme/guild"}}}])
+        gh[f"repos/acme/guild/commits/{pr_head}/status"] = "0"
+        out = self.run_ci(gh)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn(f"guild {pr_head}", [r.split(" --")[0] for r in self.runs()])
+        self.assertNotIn("guild " + "1" * 40, [r.split(" --")[0] for r in self.runs()])
 
     def test_a_head_with_any_local_status_is_left_alone(self) -> None:
         # A failed run stays failed until someone reruns it, rather than rerunning every 10 minutes.

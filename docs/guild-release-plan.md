@@ -83,6 +83,20 @@ Check the launcher version: `~/.local/share/guild/current/code/quartermaster` mu
 3. Within 15 minutes of CI passing, Surface's `guild-update.timer` builds and activates `g-<sha12>` and restarts `bopeep-watch`.
 4. On BLD (where `guild-exec` runs directly from `~/code/<tool>`), `guild-host-sync.timer` runs `bin/guild-host-sync` every 15 minutes to fast-forward `guild`, `roster` checkouts, and `pstack`, and `try-restart` `orderly.service` when `orderly` advances.
 
+## Event wakeups
+
+A GitHub delivery can start the same commands the timers run. It does not skip their checks. `bin/guild-release-event` reads one authenticated body on stdin. The host ingress sets `GUILD_EVENT_AUTHENTICATED=1` after it checks the signature. Without that, the command checks `GUILD_EVENT_SIGNATURE` against `GUILD_GITHUB_WEBHOOK_SECRET` and otherwise exits 2.
+
+`GUILD_RELEASE_EVENT_STEPS` names what this host may start: `local-ci`, `pin`, `update`. Unset, the command records the delivery and starts nothing.
+
+- A push to a pinned member's default branch starts `guild-local-ci MEMBER SHA` only when that commit is still the live head.
+- A `local-tests` success, or a completed successful check, on that live head starts `guild-pin --auto`. The same pass on the live head of an open `pin/*` pull starts `guild-pin --auto`.
+- A merged `pin/*` pull whose merge commit is the live default head, with the pull head as a parent, starts `guild-update`. A pass on that live Guild head does too.
+
+A repeated delivery id, a stale head, and a fork pull do nothing. Open pin pulls are read with paginated REST (`GET /repos/{owner}/{repo}/pulls`, 100 per page), including from the timers. `systemd/guild-release-event-pin.service` (`local-ci,pin` on the pin host) and `systemd/guild-release-event-update.service` (`update` on the installer host) have no install section. The `guild-pin`, `guild-local-ci`, and `guild-update` timers stay the fallback.
+
+Activation still to do, and not done by installing this tree: point the existing ingress at the command with the body on stdin, set the steps on that host, and leave the timers enabled. Other open release work stays with its current owners.
+
 ## When GitHub Actions is off
 
 While Actions is off on a repo, a `local-tests` commit status stands in for its CI. `bin/guild-local-pass REPO SHA -- COMMAND` runs COMMAND in a new detached worktree of `~/code/REPO` at exactly SHA, then posts `success` or `failure` on that commit. A pass on one commit never counts for another, so a new head always needs its own run.

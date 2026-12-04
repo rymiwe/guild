@@ -1,0 +1,12 @@
+[Unit]
+Description=Wake member tests or pin reconciliation from an authenticated GitHub event
+# Inactive. Do not enable. guild-local-ci.timer and guild-pin.timer stay the fallback.
+# The host ingress authenticates the delivery, then runs this with the body on stdin.
+
+[Service]
+Type=oneshot
+Environment=GUILD_EVENT_AUTHENTICATED=1
+Environment=GUILD_RELEASE_EVENT_STEPS=local-ci,pin
+Environment=PATH=%h/.local/bin:/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin
+# The ingress starts this with the body on stdin, for example systemd-run --user --pipe.
+ExecStart=%h/.local/bin/guild-exec guild bin/guild-release-event

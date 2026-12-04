@@ -18,7 +18,7 @@ While Actions is off on Guild, the PR stays open until its head has a local-test
 pass; a PR that gets no checks within five minutes stays open too. A PR merges
 only when its head sits directly on main, so the merge has the tested tree.
 
-With --auto (for systemd timers), it implies --apply, acquires an flock, closes
+With --auto (for systemd timers and for a release-event wakeup), it implies --apply, acquires an flock, closes
 any pin/* PR that conflicts or whose base main has moved past, merges an open
 pin/* PR whose head passed and otherwise skips while one is open, exits 0 while member checks are still pending,
 retries fetch errors quietly until the eighth in a row, and sends one
@@ -142,11 +142,42 @@ def transient_fetch(state_dir: Path, message: str) -> int:
     return 0
 
 
+PR_PAGE = 100
+
+
+def _mergeable_label(value: object) -> str:
+    return {True: "MERGEABLE", False: "CONFLICTING"}.get(value, "UNKNOWN")
+
+
 def open_pin_prs(slug: str) -> list[dict[str, object]]:
-    raw = sh("gh", "pr", "list", "--repo", slug, "--state", "open",
-             "--json", "number,headRefName,headRefOid,url,mergeable,isCrossRepository")
-    prs = json.loads(raw or "[]")
-    return [p for p in prs if not p.get("isCrossRepository") and str(p.get("headRefName", "")).startswith("pin/")]
+    """Open pin/* pulls in this repo, from paginated REST, oldest page first.
+
+    A fork pull is not owned. mergeable is read from the list when GitHub sent it,
+    and from the pull itself when the list left it out. null stays UNKNOWN.
+    """
+    owned: list[dict[str, object]] = []
+    page = 1
+    while True:
+        batch = json.loads(sh("gh", "api",
+                              f"repos/{slug}/pulls?state=open&per_page={PR_PAGE}&page={page}") or "[]")
+        if not isinstance(batch, list):
+            raise RuntimeError(f"guild-pin: open pulls for {slug} were not a list")
+        for pr in batch:
+            head = pr.get("head") or {}
+            ref = str(head.get("ref") or "")
+            head_repo = str((head.get("repo") or {}).get("full_name") or "")
+            if not ref.startswith("pin/") or head_repo != slug:
+                continue
+            if "mergeable" in pr:
+                mergeable = pr.get("mergeable")
+            else:
+                detail = json.loads(sh("gh", "api", f"repos/{slug}/pulls/{pr['number']}"))
+                mergeable = detail.get("mergeable")
+            owned.append({"number": pr.get("number"), "headRefName": ref, "headRefOid": head.get("sha"),
+                          "url": pr.get("html_url"), "mergeable": _mergeable_label(mergeable)})
+        if len(batch) < PR_PAGE:
+            return owned
+        page += 1
 
 
 def delete_remote_branch(branch: str) -> None:

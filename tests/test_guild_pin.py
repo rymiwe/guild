@@ -11,6 +11,27 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def rest_pulls(raw: str) -> str:
+    """GraphQL-shaped pin rows as the REST list the command reads."""
+    rows = []
+    for pr in json.loads(raw or "[]"):
+        owned = not pr.get("isCrossRepository")
+        label = pr.get("mergeable", "UNKNOWN")
+        mergeable = {"MERGEABLE": True, "CONFLICTING": False}.get(label)
+        rows.append({
+            "number": pr.get("number"),
+            "html_url": pr.get("url"),
+            "mergeable": mergeable,
+            "head": {
+                "ref": pr.get("headRefName"),
+                "sha": pr.get("headRefOid"),
+                "repo": {"full_name": "acme/guild" if owned else "fork/guild"},
+            },
+            "base": {"ref": "main", "repo": {"full_name": "acme/guild"}},
+        })
+    return json.dumps(rows)
 OLD = {"alpha": "a" * 40, "beta": "b" * 40}
 # What a ping for a failed local-tests run tells a person to run, before REPO SHA.
 RERUN = "rerun: systemd-run --user --scope --quiet guild-exec guild bin/guild-local-ci"
@@ -74,6 +95,8 @@ class GuildPinTest(unittest.TestCase):
         return out.stdout
 
     def run_pin(self, gh: dict, *args: str) -> subprocess.CompletedProcess:
+        if "list" in gh:
+            gh[f"repos/acme/guild/pulls?state=open&per_page=100&page=1"] = rest_pulls(gh.pop("list"))
         (self.tmp / "gh.json").write_text(json.dumps(gh))
         return subprocess.run([str(self.repo / "bin" / "guild-pin"), *args], cwd=self.repo, env=self.env,
                               capture_output=True, text=True)
@@ -320,6 +343,39 @@ class GuildPinTest(unittest.TestCase):
         hook.unlink()
         out = self.run_pin(self.apply_fixture([['[{"name": "ci"}]', 0], ["", 0]]), "--apply", "alpha")
         self.assertEqual(out.returncode, 0, out.stderr)
+
+    def test_auto_reads_an_owned_pin_pr_from_a_later_rest_page(self) -> None:
+        page = []
+        for n in range(100):
+            page.append({
+                "number": n,
+                "html_url": f"https://github.com/acme/guild/pull/{n}",
+                "mergeable": True,
+                "head": {"ref": f"feature-{n}", "sha": "a" * 40, "repo": {"full_name": "acme/guild"}},
+                "base": {"ref": "main", "repo": {"full_name": "acme/guild"}},
+            })
+        page[0]["head"] = {"ref": "pin/from-a-fork", "sha": "b" * 40, "repo": {"full_name": "fork/guild"}}
+        later = {
+            "number": 140,
+            "html_url": "https://github.com/acme/guild/pull/140",
+            "head": {"ref": "pin/alpha-ccccccc", "sha": "c" * 40, "repo": {"full_name": "acme/guild"}},
+            "base": {"ref": "main", "repo": {"full_name": "acme/guild"}},
+        }
+        gh = {
+            "repos/acme/guild/pulls?state=open&per_page=100&page=1": json.dumps(page),
+            "repos/acme/guild/pulls?state=open&per_page=100&page=2": json.dumps([later]),
+            "repos/acme/guild/pulls/140": json.dumps({"mergeable": False}),
+            "close": "",
+            "repos/acme/alpha/commits/HEAD": OLD["alpha"],
+            "repos/acme/beta/commits/HEAD": OLD["beta"],
+        }
+        out = self.run_pin(gh, "--auto")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        calls = self.gh_calls()
+        self.assertIn("api repos/acme/guild/pulls?state=open&per_page=100&page=2", calls)
+        self.assertIn("api repos/acme/guild/pulls/140", calls)
+        self.assertIn("pr close https://github.com/acme/guild/pull/140", calls)
+        self.assertNotIn("pr close https://github.com/acme/guild/pull/0", calls)
 
     def test_auto_skips_when_open_pin_pr_exists(self) -> None:
         head = self.push_pin_branch("pin/alpha-ccccccc", {**OLD, "alpha": "c" * 40})
