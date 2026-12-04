@@ -27,7 +27,7 @@ flowchart TB
   end
   subgraph S6["6 Shepherd: one next step, then land"]
     PLAN["Pick one next step per PR<br/>(bopeep · bopeep go)"] --> PERS{"Whose repo?"}
-    PERS -->|personal| MG["✦ Ask conclave if this exact diff may land<br/>(merge-gate review)"] --> MM["GATE · Squash-merge only the approved head<br/>(merge-gate merge)"]
+    PERS -->|personal| MG["GATE · One findings ballot, then this head<br/>(needs-findings · merge-gate review)"] --> MM["GATE · Squash-merge only the approved head<br/>(merge-gate merge)"]
     PERS -->|"work, teammate approved"| WORK["Offer the merge<br/>(go --merge-work · automerge)"] --> AMG["GATE · Merge only if every check passes<br/>(automerge-gate)"]
   end
   subgraph S7["7 Harvest: leftovers become tiny PRs"]
@@ -81,7 +81,7 @@ The plan is deterministic. `classify(Facts) -> Step` in [`bopeep/bin/bopeep`](ht
 
 ## Two land paths
 
-**Personal.** `bopeep go` runs `merge-gate review` (conclave `gate-review.sh`), then `merge-gate merge` when the verdict approves that exact head with `one_way: no` (or an owner ack).
+**Personal.** A head that is not `pin/*` waits until one finished findings ballot names the pull. `bopeep go` then runs `merge-gate review` (conclave `gate-review.sh`), then `merge-gate merge` when the verdict approves that exact head with `one_way: no` (or an owner ack). A `pin/*` head skips the ballot wait.
 
 **Owner work.** A person already reviewed. `bopeep go --merge-work` or `bopeep automerge` asks `automerge-gate`: clean checks, human approval, `risk:low`, threads clear, `pr-gate`, `eyes-gate`, and a matching TRUE record. Conclave's posted review is a separate path through `post-review-gate`.
 
