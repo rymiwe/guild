@@ -39,6 +39,9 @@ printf '%s\\n' "$*" >> "$PASS_LOG"
 case "$2" in fail*) echo boom; exit 1 ;; esac
 echo ok
 """
+STUB_ROUTER = """#!/bin/sh
+printf '%s\\n' "$*" >> "$NEXT_LOG"
+"""
 
 
 class GuildLocalCiTest(unittest.TestCase):
@@ -50,7 +53,8 @@ class GuildLocalCiTest(unittest.TestCase):
                     "XDG_STATE_HOME": str(self.tmp / "state"), "GIT_CONFIG_NOSYSTEM": "1",
                     "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@acme.example",
                     "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@acme.example",
-                    "GH_FIXTURE": str(self.tmp / "gh.json"), "PASS_LOG": str(self.tmp / "pass.log")}
+                    "GH_FIXTURE": str(self.tmp / "gh.json"), "PASS_LOG": str(self.tmp / "pass.log"),
+                    "NEXT_LOG": str(self.tmp / "next.log")}
         (self.tmp / "stub").mkdir()
         (self.tmp / "stub" / "gh").write_text(STUB_GH)
         (self.tmp / "stub" / "gh").chmod(0o755)
@@ -60,6 +64,8 @@ class GuildLocalCiTest(unittest.TestCase):
         shutil.copy(ROOT / "bin" / "guild-local-ci", self.repo / "bin" / "guild-local-ci")
         (self.repo / "bin" / "guild-local-pass").write_text(STUB_PASS)
         (self.repo / "bin" / "guild-local-pass").chmod(0o755)
+        (self.repo / "bin" / "guild-release-event").write_text(STUB_ROUTER)
+        (self.repo / "bin" / "guild-release-event").chmod(0o755)
         (self.repo / "tests" / "member-pins.json").write_text(json.dumps(PINS, indent=2) + "\n")
         self.git("init", "-q", "--bare", "-b", "main", str(bare), cwd=self.tmp)
         self.git("init", "-q", "-b", "main", cwd=self.repo)
@@ -80,6 +86,10 @@ class GuildLocalCiTest(unittest.TestCase):
         (self.tmp / "gh.json").write_text(json.dumps(gh))
         return subprocess.run([str(self.repo / "bin" / "guild-local-ci"), *args], cwd=self.tmp, env=self.env,
                               capture_output=True, text=True)
+
+    def nexts(self) -> list[str]:
+        log = self.tmp / "next.log"
+        return log.read_text().splitlines() if log.exists() else []
 
     def runs(self) -> list[str]:
         log = self.tmp / "pass.log"
@@ -148,6 +158,22 @@ class GuildLocalCiTest(unittest.TestCase):
         out = self.run_ci(gh)
         self.assertEqual(out.returncode, 1)
         self.assertEqual(len(self.runs()), 1, "a run went ahead without the Actions state")
+
+    def test_each_pass_reports_its_commit_so_the_next_step_starts(self) -> None:
+        # guild-release-event decides what the pass made ready and starts that unit; a failure starts nothing.
+        failing = "fail" + "0" * 36
+        pr_head = "e" * 40
+        gh = self.fixture(**{"repos/acme/quartermaster/commits/HEAD": failing,
+                             f"repos/acme/quartermaster/commits/{failing}/status": "0",
+                             f"repos/acme/guild/commits/{pr_head}/status": "0"},
+                          list=json.dumps([{"headRefName": "pin/bopeep-ccccccc", "headRefOid": pr_head,
+                                            "isCrossRepository": False}]))
+        out = self.run_ci(gh)
+        self.assertEqual(out.returncode, 1, out.stderr)
+        self.assertEqual(self.nexts(), [f"--after status guild {pr_head}"])
+        out = self.run_ci({}, "quartermaster", "d" * 40)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.nexts()[1:], [f"--after status quartermaster {'d' * 40}"])
 
     def test_a_named_head_reruns_its_suite_although_it_has_a_local_status(self) -> None:
         # guild-pin names this command when a run failed; a timer run leaves that head alone.

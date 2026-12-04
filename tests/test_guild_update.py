@@ -224,13 +224,13 @@ class GuildUpdateTest(unittest.TestCase):
         self.assertIsNone(self.current())
         self.assertEqual(self.notifications(), [])
 
-        # From the 8th run in a row the error fails each run but pings once.
+        # From the 60th run in a row, two hours at the timer's 2-minute pace, the error fails each run but pings once.
         self._git("-C", str(bopeep), "remote", "set-url", "origin", str(self.tmp / "missing.git"))
         try:
-            codes = [self.update("completed success pr-gate-contract\n").returncode for _ in range(9)]
+            codes = [self.update("completed success pr-gate-contract\n").returncode for _ in range(61)]
         finally:
             self._git("-C", str(bopeep), "remote", "set-url", "origin", url)
-        self.assertEqual(codes, [0] * 6 + [1, 1, 1])
+        self.assertEqual(codes, [0] * 58 + [1, 1, 1])
         self.assertEqual(len(self.notifications()), 1)
         self.assertIn("runs in a row", self.notifications()[0])
 

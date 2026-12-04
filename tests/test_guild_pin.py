@@ -57,6 +57,9 @@ for key, out in data.items():
 print("unexpected gh call: " + " ".join(sys.argv[1:]), file=sys.stderr)
 sys.exit(1)
 """
+STUB_ROUTER = """#!/bin/sh
+printf '%s\\n' "$*" >> "$NEXT_LOG"
+"""
 
 
 class GuildPinTest(unittest.TestCase):
@@ -77,11 +80,14 @@ class GuildPinTest(unittest.TestCase):
         (self.tmp / "bin" / "job-notify").chmod(0o755)
         env["NOTIFY_LOG"] = str(self.tmp / "notify.log")
         env["GUILD_PIN_STATE_DIR"] = str(self.tmp / "pin-state")
+        env["NEXT_LOG"] = str(self.tmp / "next.log")
         bare, self.repo = self.tmp / "origin.git", self.tmp / "guild"
         self.git("init", "-q", "--bare", "-b", "main", str(bare), cwd=self.tmp)
         (self.repo / "bin").mkdir(parents=True)
         (self.repo / "tests").mkdir()
         shutil.copy(ROOT / "bin" / "guild-pin", self.repo / "bin" / "guild-pin")
+        (self.repo / "bin" / "guild-release-event").write_text(STUB_ROUTER)
+        (self.repo / "bin" / "guild-release-event").chmod(0o755)
         (self.repo / "tests" / "member-pins.json").write_text(json.dumps(OLD, indent=2) + "\n")
         self.git("init", "-q", "-b", "main", cwd=self.repo)
         self.git("add", "-A", cwd=self.repo)
@@ -101,6 +107,10 @@ class GuildPinTest(unittest.TestCase):
         (self.tmp / "gh.json").write_text(json.dumps(gh))
         return subprocess.run([str(self.repo / "bin" / "guild-pin"), *args], cwd=self.repo, env=self.env,
                               capture_output=True, text=True)
+
+    def nexts(self) -> list[str]:
+        log = self.tmp / "next.log"
+        return log.read_text().splitlines() if log.exists() else []
 
     def notifications(self) -> list[str]:
         p = self.tmp / "notify.log"
@@ -270,6 +280,28 @@ class GuildPinTest(unittest.TestCase):
                       self.gh_calls())
         self.assertEqual(self.git("ls-remote", "--heads", "origin", "pin/*", cwd=self.repo), "")
         self.assertEqual(self.notifications(), [])
+
+    def test_opening_and_merging_a_pin_pr_report_it_so_the_next_step_starts(self) -> None:
+        # guild-release-event decides what the pull made ready: its suite once opened, the installer once merged.
+        gh = {**self.apply_fixture([]), "list": "[]", "repos/acme/beta/commits/HEAD": OLD["beta"],
+              "repos/acme/guild/actions/permissions": "false"}
+        out = self.run_pin(gh, "--auto")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.nexts(), ["--after pull_request 9"])
+        head = self.git("ls-remote", "--heads", "origin", "pin/alpha-fffffff", cwd=self.repo).split()[0]
+        waiting = {"list": self.open_pr("pin/alpha-fffffff", head), "repos/acme/guild/actions/permissions": "false",
+                   "merge": "", f"repos/acme/guild/commits/{head}/status": ""}
+        out = self.run_pin(waiting, "--auto")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.nexts(), ["--after pull_request 9"], "a run that changed nothing reported a step")
+        out = self.run_pin({**waiting, f"repos/acme/guild/commits/{head}/status": "success"}, "--auto")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.nexts(), ["--after pull_request 9"] * 2)
+
+        # With Actions on, the run that opens the pull also merges it, and reports both.
+        out = self.run_pin(self.apply_fixture([['[{"name": "ci"}]', 0], ["", 0]]), "--apply", "alpha")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.nexts()[2:], ["--after pull_request 9"] * 2)
 
     def test_auto_pings_once_with_log_and_rerun_when_the_pin_prs_local_run_failed(self) -> None:
         # On 2026-12-01 a failed run on a pin PR head left only "open pin PR already exists" for 90 minutes.

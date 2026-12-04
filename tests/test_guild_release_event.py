@@ -30,6 +30,16 @@ print(data[key])
 STUB_STEP = """#!/bin/sh
 printf '%s\\n' "$*" >> "$WAKE_LOG"
 """
+STUB_SYSTEMCTL = """#!/bin/sh
+printf '%s\\n' "$*" >> "$UNIT_LOG"
+"""
+
+
+def open_pin(number: int = 7, *, state: str = "open", merged: bool = False) -> dict:
+    """A Guild pin pull as GET /repos/{owner}/{repo}/pulls/{number} returns it."""
+    return {"number": number, "state": state, "merged": merged, "merge_commit_sha": MERGE if merged else None,
+            "head": {"ref": "pin/conclave-bbbbbbb", "sha": PIN_HEAD, "repo": {"full_name": "acme/guild"}},
+            "base": {"ref": "main", "repo": {"full_name": "acme/guild"}}}
 
 
 def member_push_gh(sha: str, *, actions: bool = False, statuses: list | None = None) -> dict:
@@ -49,12 +59,15 @@ class ReleaseEventTest(unittest.TestCase):
                     "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@acme.example",
                     "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@acme.example",
                     "GH_FIXTURE": str(self.tmp / "gh.json"), "WAKE_LOG": str(self.tmp / "wake.log"),
+                    "UNIT_LOG": str(self.tmp / "unit.log"),
                     "GUILD_RELEASE_EVENT_STATE": str(self.tmp / "event-state"),
                     "GUILD_EVENT_AUTHENTICATED": "1",
                     "GUILD_RELEASE_EVENT_STEPS": "local-ci,pin,update"}
         (self.tmp / "stub").mkdir()
         (self.tmp / "stub" / "gh").write_text(STUB_GH)
         (self.tmp / "stub" / "gh").chmod(0o755)
+        (self.tmp / "stub" / "systemctl").write_text(STUB_SYSTEMCTL)
+        (self.tmp / "stub" / "systemctl").chmod(0o755)
         bare, self.repo = self.tmp / "origin.git", self.tmp / "guild"
         (self.repo / "bin").mkdir(parents=True)
         (self.repo / "tests").mkdir()
@@ -87,6 +100,18 @@ class ReleaseEventTest(unittest.TestCase):
     def woke(self) -> list[str]:
         log = self.tmp / "wake.log"
         return log.read_text().splitlines() if log.exists() else []
+
+    def started(self) -> list[str]:
+        log = self.tmp / "unit.log"
+        return log.read_text().splitlines() if log.exists() else []
+
+    def after(self, gh: dict, *args: str) -> subprocess.CompletedProcess:
+        (self.tmp / "gh.json").write_text(json.dumps(gh))
+        # A local step runs it with none of the delivery variables a webhook ingress sets.
+        env = {k: v for k, v in self.env.items()
+               if k not in ("GUILD_EVENT_AUTHENTICATED", "GUILD_RELEASE_EVENT_STEPS")}
+        return subprocess.run([str(self.repo / "bin" / "guild-release-event"), "--after", *args], cwd=self.repo,
+                              env=env, capture_output=True, text=True)
 
     def repo_of(self, name: str, branch: str = "main") -> dict:
         return {"name": name, "full_name": f"acme/{name}", "default_branch": branch}
@@ -235,6 +260,83 @@ class ReleaseEventTest(unittest.TestCase):
         self.assertNotIn("delivery-old", names)
         self.assertIn("delivery-recent", names)
         self.assertIn("delivery-new", names)
+
+    def test_an_opened_pin_pull_wakes_its_suite(self) -> None:
+        gh = {"repos/acme/guild/pulls?state=open&per_page=100&page=1": json.dumps([open_pin()]),
+              "repos/acme/guild/actions/permissions": json.dumps({"enabled": False}),
+              f"repos/acme/guild/commits/{PIN_HEAD}/status": json.dumps({"statuses": []})}
+        body = {"action": "opened", "pull_request": open_pin(), "repository": self.repo_of("guild")}
+        opened = self.send("pull_request", body, gh=gh)
+        self.assertEqual(opened.returncode, 0, opened.stderr)
+        self.assertEqual(self.woke(), [f"guild {PIN_HEAD}"])
+
+        fork = open_pin()
+        fork["head"]["repo"]["full_name"] = "fork/guild"
+        forked = self.send("pull_request", {**body, "pull_request": fork}, delivery="delivery-fork", gh=gh)
+        self.assertIn("nothing to wake", forked.stdout)
+        actions = self.send("pull_request", body, delivery="delivery-actions",
+                            gh={**gh, "repos/acme/guild/actions/permissions": json.dumps({"enabled": True})})
+        self.assertIn("nothing to wake", actions.stdout)
+        self.assertEqual(self.woke(), [f"guild {PIN_HEAD}"])
+
+    def test_each_local_step_starts_the_next_unit_by_the_delivery_rules(self) -> None:
+        guild = json.dumps(self.repo_of("guild"))
+        pulls = "repos/acme/guild/pulls?state=open&per_page=100&page=1"
+        # A member suite passed on its live head: the pin step opens a pull.
+        member = self.after({"repos/acme/conclave": json.dumps(self.repo_of("conclave")),
+                             "repos/acme/conclave/commits/main": json.dumps({"sha": HEAD, "parents": []})},
+                            "status", "conclave", HEAD)
+        self.assertEqual(member.returncode, 0, member.stderr)
+        self.assertEqual(self.started(), ["--user start --no-block guild-pin.service"])
+
+        # The pin step opened pull 7 while Actions is off: its suite runs.
+        opened = self.after({"repos/acme/guild": guild, "repos/acme/guild/pulls/7": json.dumps(open_pin()),
+                             pulls: json.dumps([open_pin()]),
+                             "repos/acme/guild/actions/permissions": json.dumps({"enabled": False}),
+                             f"repos/acme/guild/commits/{PIN_HEAD}/status": json.dumps({"statuses": []})},
+                            "pull_request", "7")
+        self.assertEqual(opened.returncode, 0, opened.stderr)
+        self.assertEqual(self.started()[1:], ["--user start --no-block guild-local-ci.service"])
+
+        # The pull head passed: the pin step merges it.
+        passed = self.after({"repos/acme/guild": guild, pulls: json.dumps([open_pin()]),
+                             "repos/acme/guild/commits/main": json.dumps({"sha": "f" * 40, "parents": []})},
+                            "status", "guild", PIN_HEAD)
+        self.assertEqual(passed.returncode, 0, passed.stderr)
+        self.assertEqual(self.started()[2:], ["--user start --no-block guild-pin.service"])
+
+        # The pull merged: the installer host's own timer installs it, so nothing starts here.
+        merged = self.after({"repos/acme/guild": guild,
+                             "repos/acme/guild/pulls/7": json.dumps(open_pin(state="closed", merged=True)),
+                             "repos/acme/guild/commits/main": json.dumps(
+                                 {"sha": MERGE, "parents": [{"sha": "f" * 40}, {"sha": PIN_HEAD}]})},
+                            "pull_request", "7")
+        self.assertEqual(merged.returncode, 0, merged.stderr)
+        self.assertIn("guild-update.timer", merged.stdout)
+        self.assertEqual(len(self.started()), 3, self.started())
+        # A local step starts units; it never runs a step command inline.
+        self.assertEqual(self.woke(), [])
+
+    def test_after_starts_nothing_for_a_stale_head_or_a_suite_already_run(self) -> None:
+        stale = self.after({"repos/acme/conclave": json.dumps(self.repo_of("conclave")),
+                            "repos/acme/conclave/commits/main": json.dumps({"sha": HEAD, "parents": []})},
+                           "status", "conclave", "e" * 40)
+        self.assertEqual(stale.returncode, 0, stale.stderr)
+        self.assertIn("nothing to wake", stale.stdout)
+        ran = self.after({"repos/acme/guild": json.dumps(self.repo_of("guild")),
+                          "repos/acme/guild/pulls/7": json.dumps(open_pin()),
+                          "repos/acme/guild/pulls?state=open&per_page=100&page=1": json.dumps([open_pin()]),
+                          "repos/acme/guild/actions/permissions": json.dumps({"enabled": False}),
+                          f"repos/acme/guild/commits/{PIN_HEAD}/status": json.dumps(
+                              {"statuses": [{"context": "local-tests", "state": "pending"}]})},
+                         "pull_request", "7")
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertIn("nothing to wake", ran.stdout)
+        for args in (("status", "conclave"), ("status", "conclave", "abc"), ("pull_request", "x"), ("push",)):
+            bad = self.after({}, *args)
+            self.assertEqual(bad.returncode, 2, bad.stderr)
+            self.assertIn("usage", bad.stderr)
+        self.assertEqual(self.started(), [])
 
 
 if __name__ == "__main__":
