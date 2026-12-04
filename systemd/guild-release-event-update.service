@@ -1,0 +1,13 @@
+[Unit]
+Description=Wake the Surface Guild installer from an authenticated GitHub event
+# Inactive. Do not enable. guild-update.timer stays the fallback.
+# The host ingress authenticates the delivery, then runs this with the body on stdin.
+
+[Service]
+Type=oneshot
+TimeoutStartSec=20min
+Environment=GUILD_EVENT_AUTHENTICATED=1
+Environment=GUILD_RELEASE_EVENT_STEPS=update
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# The ingress starts this with the body on stdin, for example systemd-run --user --pipe.
+ExecStart=%h/.local/share/guild/src/bin/guild-release-event

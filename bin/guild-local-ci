@@ -5,7 +5,7 @@ usage: guild-local-ci [REPO SHA]
 
 For each repo in SUITES whose Actions is off, it finds the commits a deploy gate waits on that carry
 no local-tests status yet: a member's trunk head that differs from its Guild pin, and the head of each
-open pin/* PR in Guild. It runs that repo's suite on each, oldest gate first, through guild-local-pass,
+open pin/* PR in Guild (paginated REST). It runs that repo's suite on each, oldest gate first, through guild-local-pass,
 which posts the result on the exact commit. A failed run is not retried: guild-pin pings once with its
 log and `guild-local-ci REPO SHA`, which reruns that suite on that full commit SHA whatever status it
 carries, after waiting for any run in progress. Each run's output goes to
@@ -75,13 +75,31 @@ def waiting() -> list[tuple[str, str]]:
         if head != pin and not has_status(slug, head):
             todo.append((member, head))
     if not actions_on(guild):
-        prs = json.loads(sh("gh", "pr", "list", "--repo", guild, "--state", "open",
-                            "--json", "headRefName,headRefOid,isCrossRepository") or "[]")
-        for pr in prs:
-            if str(pr["headRefName"]).startswith("pin/") and not pr.get("isCrossRepository") \
-                    and not has_status(guild, str(pr["headRefOid"])):
-                todo.append(("guild", str(pr["headRefOid"])))
+        for sha in open_pin_heads(guild):
+            if not has_status(guild, sha):
+                todo.append(("guild", sha))
     return todo
+
+
+def open_pin_heads(slug: str) -> list[str]:
+    """Heads of open pin/* pulls in this repo. Fork pulls are skipped. REST, 100 per page."""
+    heads: list[str] = []
+    page = 1
+    while True:
+        batch = json.loads(sh("gh", "api",
+                              f"repos/{slug}/pulls?state=open&per_page=100&page={page}") or "[]")
+        if not isinstance(batch, list):
+            raise RuntimeError(f"guild-local-ci: open pulls for {slug} were not a list")
+        for pr in batch:
+            head = pr.get("head") or {}
+            ref = str(head.get("ref") or "")
+            repo = str((head.get("repo") or {}).get("full_name") or "")
+            sha = str(head.get("sha") or "")
+            if ref.startswith("pin/") and repo == slug and re.fullmatch(r"[0-9a-f]{40}", sha):
+                heads.append(sha)
+        if len(batch) < 100:
+            return heads
+        page += 1
 
 
 def main(argv: list[str]) -> int:
