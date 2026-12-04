@@ -5,6 +5,7 @@ Description=Wake the Surface Guild installer from an authenticated GitHub event
 
 [Service]
 Type=oneshot
+TimeoutStartSec=20min
 Environment=GUILD_EVENT_AUTHENTICATED=1
 Environment=GUILD_RELEASE_EVENT_STEPS=update
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin

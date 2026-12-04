@@ -89,11 +89,11 @@ A GitHub delivery can start the same commands the timers run. It does not skip t
 
 `GUILD_RELEASE_EVENT_STEPS` names what this host may start: `local-ci`, `pin`, `update`. Unset, the command records the delivery and starts nothing.
 
-- A push to a pinned member's default branch starts `guild-local-ci MEMBER SHA` only when that commit is still the live head.
+- A push to a pinned member's default branch starts `guild-local-ci MEMBER SHA` only when that commit is still the live head, Actions is off, and the commit has no `local-tests` status.
 - A `local-tests` success, or a completed successful check, on that live head starts `guild-pin --auto`. The same pass on the live head of an open `pin/*` pull starts `guild-pin --auto`.
 - A merged `pin/*` pull whose merge commit is the live default head, with the pull head as a parent, starts `guild-update`. A pass on that live Guild head does too.
 
-A repeated delivery id, a stale head, and a fork pull do nothing. Open pin pulls are read with paginated REST (`GET /repos/{owner}/{repo}/pulls`, 100 per page), including from the timers. `systemd/guild-release-event-pin.service` (`local-ci,pin` on the pin host) and `systemd/guild-release-event-update.service` (`update` on the installer host) have no install section. The `guild-pin`, `guild-local-ci`, and `guild-update` timers stay the fallback.
+A repeated delivery id, a stale head, and a fork pull do nothing. A delivery marker older than 7 days is removed. Open pin pulls are read with paginated REST (`GET /repos/{owner}/{repo}/pulls`, 100 per page), including from the timers. `systemd/guild-release-event-pin.service` (`local-ci,pin` on the pin host) and `systemd/guild-release-event-update.service` (`update` on the installer host) have no install section. The `guild-pin`, `guild-local-ci`, and `guild-update` timers stay the fallback.
 
 Activation still to do, and not done by installing this tree: point the existing ingress at the command with the body on stdin, set the steps on that host, and leave the timers enabled. Other open release work stays with its current owners.
 

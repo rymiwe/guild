@@ -18,7 +18,8 @@ installing the command does not publish a release.
 An event is a wakeup. The step commands read live GitHub state and keep their
 locks. This command also checks the live commit before it starts one:
 
-  push of a pinned member's default branch, still that branch's head
+  push of a pinned member's default branch, still that branch's head,
+    with Actions off and no local-tests status
     -> guild-local-ci MEMBER SHA
   local-tests success, or a successful check, on that live head
     -> guild-pin --auto
@@ -31,7 +32,8 @@ locks. This command also checks the live commit before it starts one:
     -> guild-update
 
 A repeated delivery, a commit that is no longer the live head, and a fork
-pull do nothing. The pin, local-ci, and update timers remain the fallback.
+pull do nothing. A delivery marker older than 7 days is removed. The pin,
+local-ci, and update timers remain the fallback.
 """
 from __future__ import annotations
 
@@ -43,12 +45,15 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MAIN_REF = "refs/guild-release-event/main"
 SHA = re.compile(r"[0-9a-f]{40}")
 STEPS = {"local-ci", "pin", "update"}
+LOCAL_TESTS = "local-tests"
+DELIVERY_KEEP = 7 * 24 * 60 * 60
 
 
 def sh(*cmd: str) -> str:
@@ -76,6 +81,22 @@ def gh_json(path: str) -> dict | list:
     if data is None:
         raise RuntimeError(f"guild-release-event: empty response for {path}")
     return data
+
+
+def actions_on(slug: str) -> bool:
+    # A read error raises: no suite runs on a guess.
+    data = gh_json(f"repos/{slug}/actions/permissions")
+    if not isinstance(data, dict) or not isinstance(data.get("enabled"), bool):
+        raise RuntimeError(f"guild-release-event: actions permissions for {slug} were not a flag")
+    return data["enabled"]
+
+
+def has_status(slug: str, sha: str) -> bool:
+    data = gh_json(f"repos/{slug}/commits/{sha}/status")
+    statuses = data.get("statuses") if isinstance(data, dict) else None
+    if not isinstance(statuses, list):
+        raise RuntimeError(f"guild-release-event: statuses for {slug} {sha} were not a list")
+    return any(isinstance(row, dict) and row.get("context") == LOCAL_TESTS for row in statuses)
 
 
 def live_commit(slug: str, branch: str) -> dict:
@@ -113,7 +134,10 @@ def authenticated(body: bytes) -> bool:
         return False
     digest = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
     presented = signature.removeprefix("sha256=")
-    return hmac.compare_digest(digest, presented)
+    try:
+        return hmac.compare_digest(digest, presented)
+    except TypeError:
+        return False
 
 
 def enabled() -> set[str]:
@@ -157,6 +181,8 @@ def member_push(payload: dict, name: str, slug: str, default: str, member_pins: 
         return None
     if str(live_commit(slug, default).get("sha")) != sha:
         return None
+    if actions_on(slug) or has_status(slug, sha):
+        return None
     return ("local-ci", [name, sha])
 
 
@@ -197,6 +223,13 @@ def pin_merged(payload: dict, name: str, slug: str, default: str, guild: str
     if head_sha not in parents and head_sha != live.get("sha"):
         return None
     return ("update", [])
+
+
+def prune_deliveries(directory: Path) -> None:
+    cutoff = time.time() - DELIVERY_KEEP
+    for path in directory.iterdir():
+        if path.is_file() and path.stat().st_mtime < cutoff:
+            path.unlink()
 
 
 def state_dir() -> Path:
@@ -241,7 +274,10 @@ def main() -> int:
     directory.mkdir(parents=True, exist_ok=True)
     with open(directory / "lock", "w", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        seen = directory / "deliveries" / delivery
+        deliveries = directory / "deliveries"
+        deliveries.mkdir(parents=True, exist_ok=True)
+        prune_deliveries(deliveries)
+        seen = deliveries / delivery
         if seen.exists():
             print(f"guild-release-event: duplicate delivery {delivery}")
             return 0
@@ -251,7 +287,6 @@ def main() -> int:
         except RuntimeError as exc:
             print(exc, file=sys.stderr)
             return 1
-        seen.parent.mkdir(parents=True, exist_ok=True)
 
         def remember() -> None:
             seen.write_text(event_name + "\n", encoding="utf-8")

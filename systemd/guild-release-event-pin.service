@@ -5,6 +5,8 @@ Description=Wake member tests or pin reconciliation from an authenticated GitHub
 
 [Service]
 Type=oneshot
+# A local suite can run as long as guild-local-ci.service allows.
+TimeoutStartSec=90min
 Environment=GUILD_EVENT_AUTHENTICATED=1
 Environment=GUILD_RELEASE_EVENT_STEPS=local-ci,pin
 Environment=PATH=%h/.local/bin:/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin
