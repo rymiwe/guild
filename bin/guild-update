@@ -26,8 +26,8 @@
 #      host guild-exec take effect only with a release that deployed.
 #
 # Reporting: a failure exits 1 and sends one `job-notify --send` ping per commit (or per
-# error streak). A fetch or GitHub API error is transient and exits 0; from the 8th in a
-# row (2 hours at the timer's pace) each run fails. A run that gets past every fetch
+# error streak). A fetch or GitHub API error is transient and exits 0; from the 60th in a
+# row (2 hours at the timer's 2-minute pace) each run fails. A run that gets past every fetch
 # ends a streak. A HOME that fails a member's --check after a switch sends one HOME-LAG
 # ping per release and does not fail the run.
 #
@@ -44,7 +44,7 @@ src=${GUILD_SRC:-$root/src}
 sources=${GUILD_MEMBER_SOURCES_DIR:-$HOME/code}
 restart_units=${GUILD_UPDATE_RESTART-bopeep-watch.service}
 state=$root/update-state
-transient_limit=8
+transient_limit=60
 wait_limit_s=86400
 
 say() { printf 'guild-update: %s\n' "$*" >&2; }

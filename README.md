@@ -98,6 +98,8 @@ Member command wrappers call `guild-exec TOOL PATH "$@"`. Installers that emit t
 
 With GitHub Actions off for a repo, `guild-pin` and `guild-update` accept a successful `local-tests` status for the commit they check. The updater can also use the second parent's pass if the merge commit has the same tree. See the [release plan](docs/guild-release-plan.md) for setup and recovery commands.
 
+Each release step starts the next one when it finishes. `guild-local-ci` reports each pass, and `guild-pin` each pin PR it opens or merges, to [`bin/guild-release-event`](bin/guild-release-event) `--after`. That command decides the next step with the same rules it applies to a GitHub delivery and starts its unit. The timers stay the fallback.
+
 ## Grok Bot pace check
 
 [`bin/grokbot-pace-check`](bin/grokbot-pace-check) reads Quartermaster's cached usage and prints one line. It uses `$SEAT_USAGE_CACHE_DIR/latest.json` by default, or `~/.cache/seat-usage/latest.json` when the variable is unset. Use `--cache PATH` to choose another file.
@@ -173,7 +175,7 @@ The [Poteto watch runbook](docs/poteto-watch.md) describes proposal fields, caps
 | [`guild-local-ci.service`](systemd/guild-local-ci.service) | `guild-exec guild bin/guild-local-ci` | [`guild-local-ci.timer`](systemd/guild-local-ci.timer) | 9 minutes after boot, then every 10 minutes after activation on the pin host. |
 | [`guild-pin.service`](systemd/guild-pin.service) | `guild-exec guild bin/guild-pin --auto` | [`guild-pin.timer`](systemd/guild-pin.timer) | 7 minutes after boot, then every 15 minutes after activation on the pin host. |
 | [`guild-pstack-sync.service`](systemd/guild-pstack-sync.service) | `~/.local/share/guild/src/bin/guild-host-sync` with `GUILD_SYNC_REPOS` set to `pstack` | [`guild-pstack-sync.timer`](systemd/guild-pstack-sync.timer) | 10 minutes after boot, then every 15 minutes after activation on the Surface. |
-| [`guild-update.service`](systemd/guild-update.service) | `~/.local/share/guild/src/bin/guild-update` | [`guild-update.timer`](systemd/guild-update.timer) | 5 minutes after boot, then every 15 minutes after activation on the Surface. |
+| [`guild-update.service`](systemd/guild-update.service) | `~/.local/share/guild/src/bin/guild-update` | [`guild-update.timer`](systemd/guild-update.timer) | 5 minutes after boot, then every 2 minutes after activation on the Surface. |
 
 ## Scripts
 

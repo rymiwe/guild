@@ -28,6 +28,9 @@ reruns it: its ping names the run's log and the command that reruns it. An open
 pin PR head that has waited over an hour from its commit for a passing test run
 is one too, since nothing else reports a run that never started. Member heads
 are read only while no pin PR is open.
+
+Each pin PR it opens or merges goes to `guild-release-event --after pull_request NUMBER`, which
+starts the step that pull made ready, such as guild-local-ci.service. The timers stay the fallback.
 """
 from __future__ import annotations
 
@@ -301,6 +304,15 @@ def pin_pr_state(slug: str, url: str, head: str) -> str:
     return "success" if ci and buckets <= {"pass", "skipping"} else ""
 
 
+def start_next(url: str) -> None:
+    sys.stdout.flush()  # Its lines reach the journal before the next step's.
+    try:
+        subprocess.run([str(ROOT / "bin" / "guild-release-event"), "--after", "pull_request",
+                        url.rstrip("/").rsplit("/", 1)[-1]], cwd=ROOT)
+    except OSError as exc:
+        print(f"guild-pin: cannot start the next step: {exc}", file=sys.stderr)
+
+
 def apply(org: str, pins: dict[str, str], ready: list[Move], *, replace_orphan: bool = False) -> None:
     for m in ready:
         pins[m.member] = m.new
@@ -320,6 +332,7 @@ def apply(org: str, pins: dict[str, str], ready: list[Move], *, replace_orphan: 
             body = "## Why\nShip merged member work to the Surface release.\n\n## Pins\n" + report(org, ready)
             url = sh("gh", "pr", "create", "--base", "main", "--head", branch, "--title", title, "--body", body, cwd=wt)
             print(url)
+            start_next(url)
             head = sh("git", "rev-parse", "HEAD", cwd=wt)
             if not actions_on(repo_slug()):
                 print(f"guild-pin: Actions is off; a later run merges {url} once its head has a local-tests pass")
@@ -337,6 +350,7 @@ def apply(org: str, pins: dict[str, str], ready: list[Move], *, replace_orphan: 
             sh("gh", "pr", "merge", url, "--merge", "--match-head-commit", head, cwd=wt)
             merged = True
             print(f"guild-pin: merged {url}")
+            start_next(url)
         finally:
             subprocess.run(["git", "worktree", "remove", "--force", str(wt)], cwd=ROOT, capture_output=True)
             # The local branch always goes: a failed run that kept it made every later run fail on `worktree add -b`.
@@ -414,6 +428,7 @@ def main(argv: list[str]) -> int:
                 sh("gh", "pr", "merge", url, "--merge", "--match-head-commit", head)
                 delete_remote_branch(str(pr["headRefName"]))
                 print(f"guild-pin: merged {url}")
+                start_next(url)
                 return 0
         moves = plan(org, pins, names or list(pins))
         if not moves:

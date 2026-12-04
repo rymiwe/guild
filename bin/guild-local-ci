@@ -10,6 +10,9 @@ which posts the result on the exact commit. A failed run is not retried: guild-p
 log and `guild-local-ci REPO SHA`, which reruns that suite on that full commit SHA whatever status it
 carries, after waiting for any run in progress. Each run's output goes to
 $XDG_STATE_HOME/guild/local-ci/<repo>-<sha12>.log. Exits 1 when any suite failed.
+
+Each pass goes to `guild-release-event --after status REPO SHA`, which starts the step that pass made
+ready, such as guild-pin.service. The timers stay the fallback.
 """
 from __future__ import annotations
 
@@ -102,6 +105,13 @@ def open_pin_heads(slug: str) -> list[str]:
         page += 1
 
 
+def start_next(repo: str, sha: str) -> None:
+    try:
+        subprocess.run([str(ROOT / "bin" / "guild-release-event"), "--after", "status", repo, sha], cwd=ROOT)
+    except OSError as exc:
+        print(f"guild-local-ci: cannot start the next step: {exc}", file=sys.stderr)
+
+
 def main(argv: list[str]) -> int:
     if argv and not (len(argv) == 2 and argv[0] in SUITES and re.fullmatch(r"[0-9a-f]{40}", argv[1])):
         print(__doc__.strip().splitlines()[2], file=sys.stderr)
@@ -134,6 +144,8 @@ def main(argv: list[str]) -> int:
             print(f"guild-local-ci: {repo} {sha[:7]} {'passed' if rc == 0 else 'failed'}; log {log}", flush=True)
             if rc:
                 failed.append(f"{repo} {sha[:7]}")
+            else:
+                start_next(repo, sha)
         if failed:
             print(f"guild-local-ci: failed: {', '.join(failed)}", file=sys.stderr)
             return 1

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Wake one Guild release step from an authenticated GitHub event.
+"""Wake the next Guild release step, from an authenticated GitHub event or from the step that just ran.
 
 usage: guild-release-event
+       guild-release-event --after status REPO SHA
+       guild-release-event --after pull_request NUMBER
 
 The raw body is stdin. $GITHUB_EVENT_NAME or $GUILD_EVENT_NAME names the
 event. $GITHUB_DELIVERY or $GUILD_EVENT_DELIVERY is the delivery id.
@@ -25,6 +27,9 @@ locks. This command also checks the live commit before it starts one:
     -> guild-pin --auto
   the same pass on the live head of an open pin/* pull in this Guild repo
     -> guild-pin --auto
+  a pin/* pull in this Guild repo opened or updated, its head still an open
+    pin head, with Actions off and no local-tests status on that head
+    -> guild-local-ci GUILD SHA
   a pin/* pull merged into Guild's default branch, when that merge commit is
     the live head and the pull head is a parent (or is the head)
     -> guild-update
@@ -34,6 +39,16 @@ locks. This command also checks the live commit before it starts one:
 A repeated delivery, a commit that is no longer the live head, and a fork
 pull do nothing. A delivery marker older than 7 days is removed. The pin,
 local-ci, and update timers remain the fallback.
+
+With --after, a release step on this host reports what it just did, and the
+same rules pick the next step. guild-local-ci reports each local-tests pass it
+posted (status REPO SHA). guild-pin reports each pin pull it opened or merged
+(pull_request NUMBER). The command reads that repository or pull from GitHub,
+decides, and starts the next step's unit with `systemctl --user start
+--no-block`: guild-local-ci.service or guild-pin.service. It records no
+delivery. The started unit keeps its own checks and lock. A start sent while
+that unit runs does nothing, and its timer picks up the work. The install step
+is left to guild-update.timer on the installer host.
 """
 from __future__ import annotations
 
@@ -54,6 +69,9 @@ SHA = re.compile(r"[0-9a-f]{40}")
 STEPS = {"local-ci", "pin", "update"}
 LOCAL_TESTS = "local-tests"
 DELIVERY_KEEP = 7 * 24 * 60 * 60
+# The steps --after can start on this host. The installer runs on another host, on its own timer.
+UNITS = {"local-ci": "guild-local-ci.service", "pin": "guild-pin.service"}
+AFTER_USAGE = "usage: guild-release-event --after status REPO SHA | --after pull_request NUMBER"
 
 
 def sh(*cmd: str) -> str:
@@ -168,7 +186,7 @@ def decide(event_name: str, payload: dict, owner: str, guild: str, member_pins: 
             return None
         return passed(name, slug, default, str(run.get("head_sha") or ""), guild, member_pins)
     if event_name == "pull_request":
-        return pin_merged(payload, name, slug, default, guild)
+        return pin_merged(payload, name, slug, default, guild) or pin_opened(payload, name, slug, default, guild)
     return None
 
 
@@ -199,6 +217,22 @@ def passed(name: str, slug: str, default: str, sha: str, guild: str, member_pins
     if name in member_pins and str(live_commit(slug, default).get("sha")) == sha:
         return ("pin", [])
     return None
+
+
+def pin_opened(payload: dict, name: str, slug: str, default: str, guild: str
+               ) -> tuple[str, list[str]] | None:
+    if name != guild or payload.get("action") not in ("opened", "reopened", "synchronize"):
+        return None
+    pr = payload.get("pull_request") or {}
+    head = pr.get("head") or {}
+    sha = str(head.get("sha") or "")
+    if (not str(head.get("ref") or "").startswith("pin/")
+            or str((head.get("repo") or {}).get("full_name") or "") != slug
+            or str((pr.get("base") or {}).get("ref") or "") != default or not SHA.fullmatch(sha)):
+        return None
+    if sha not in open_pin_heads(slug) or actions_on(slug) or has_status(slug, sha):
+        return None
+    return ("local-ci", [guild, sha])
 
 
 def pin_merged(payload: dict, name: str, slug: str, default: str, guild: str
@@ -251,7 +285,44 @@ def run_step(step: str, args: list[str]) -> int:
     return done.returncode
 
 
-def main() -> int:
+def after(args: list[str]) -> int:
+    if not ((len(args) == 3 and args[0] == "status" and re.fullmatch(r"[A-Za-z0-9_.-]+", args[1])
+             and SHA.fullmatch(args[2]))
+            or (len(args) == 2 and args[0] == "pull_request" and re.fullmatch(r"[0-9]+", args[1]))):
+        print(AFTER_USAGE, file=sys.stderr)
+        return 2
+    directory = state_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    with open(directory / "lock", "w", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            owner, guild = origin()
+            # The payload GitHub would deliver for what the step just did.
+            if args[0] == "status":
+                payload = {"context": LOCAL_TESTS, "state": "success", "sha": args[2],
+                           "repository": gh_json(f"repos/{owner}/{args[1]}")}
+            else:
+                pr = gh_json(f"repos/{owner}/{guild}/pulls/{args[1]}")
+                payload = {"action": "closed" if pr.get("state") == "closed" else "opened", "pull_request": pr,
+                           "repository": gh_json(f"repos/{owner}/{guild}")}
+            action = decide(args[0], payload, owner, guild, pins())
+        except RuntimeError as exc:
+            print(exc, file=sys.stderr)
+            return 1
+    if action is None:
+        print("guild-release-event: nothing to wake")
+        return 0
+    step = action[0]
+    if step not in UNITS:
+        print(f"guild-release-event: {step} is next; guild-update.timer on the installer host starts it")
+        return 0
+    print(f"guild-release-event: starting {UNITS[step]}")
+    return subprocess.run(["systemctl", "--user", "start", "--no-block", UNITS[step]]).returncode
+
+
+def main(argv: list[str]) -> int:
+    if argv[:1] == ["--after"]:
+        return after(argv[1:])
     body = sys.stdin.buffer.read()
     if not authenticated(body):
         print("guild-release-event: event was not authenticated", file=sys.stderr)
@@ -308,4 +379,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

@@ -50,10 +50,10 @@ Do not add a rollout format or scheduler in step 1. The first deliverable is the
 
 ## Step 4 checks and mechanism
 
-- **Updater (`bin/guild-update`, `systemd/guild-update.{service,timer}`)**: every 15 minutes it fetches its own Guild checkout (`~/.local/share/guild/src`) and reads `origin/HEAD`. It installs release `g-<sha12>` only when the latest attempt of every push workflow run on that exact commit completed with success, skipped, or neutral, or, while Actions is off on Guild, when a `local-tests` status on that commit passed. A merge commit with the same tree as its second parent (a pin PR merged while main stood still) also takes that parent's `local-tests` pass. It waits while CI is queued or running, and fails after 24 hours of waiting. A run stops at 20 minutes.
+- **Updater (`bin/guild-update`, `systemd/guild-update.{service,timer}`)**: every 2 minutes it fetches its own Guild checkout (`~/.local/share/guild/src`) and reads `origin/HEAD`. It installs release `g-<sha12>` only when the latest attempt of every push workflow run on that exact commit completed with success, skipped, or neutral, or, while Actions is off on Guild, when a `local-tests` status on that commit passed. A merge commit with the same tree as its second parent (a pin PR merged while main stood still) also takes that parent's `local-tests` pass. It waits while CI is queued or running, and fails after 24 hours of waiting. A run stops at 20 minutes.
   - It exports that commit to a candidate directory, fetches each pinned member under `~/code`, and runs the candidate's `guild-release deploy` (or `switch`, when an earlier run built the release but did not activate it). On success it records `<root>/installed/<id>`, runs `systemctl --user try-restart bopeep-watch.service` and `guild-release prune`, and moves its checkout to that commit.
   - A failed deploy writes `<root>/failed/<id>` and leaves the active release and the checkout in place. Later runs skip that commit until the next Guild commit; delete the file to retry it. A failed CI run is checked again each run, so a passing re-run recovers the commit.
-  - Every failure exits 1 and sends one `job-notify --send` ping per commit and kind. A fetch or GitHub API error retries quietly; from the eighth in a row each run fails, with one ping for the streak.
+  - Every failure exits 1 and sends one `job-notify --send` ping per commit and kind. A fetch or GitHub API error retries quietly; from the 60th in a row (two hours at the timer's pace) each run fails, with one ping for the streak.
   - The updater and host `guild-exec` run from that checkout, so a new version of either takes effect only with a release that passed CI and deployed.
   - `installed/` outlives `prune`. A commit installed once is never reinstalled, so a hand rollback or switch stands until the next Guild commit.
 - **Host `guild-exec` (`bin/guild-exec-host`)**: member wrappers in `~/.local/bin` and `~/.claude/hooks` call `guild-exec TOOL PATH`. Linked as `~/.local/bin/guild-exec`, this sends a tool the active release carries to that release, and any other tool (for example `orderly`) to `~/code/quartermaster/bin/guild-exec`. With no release it sends everything there, so installing it first changes nothing.
@@ -78,9 +78,11 @@ Check the launcher version: `~/.local/share/guild/current/code/quartermaster` mu
 
 ## Normal release
 
-1. BLD's `guild-pin.timer` runs `bin/guild-pin --auto` every 15 minutes to open, CI-wait, and merge a pin bump PR for any member trunk head whose checks passed (manual runs can still use `bin/guild-pin --apply`).
-2. CI checks out every pin and runs the release and contract test suites.
-3. Within 15 minutes of CI passing, Surface's `guild-update.timer` builds and activates `g-<sha12>` and restarts `bopeep-watch`.
+Each step on the pin host starts the next one when it finishes. The timers stay as the fallback.
+
+1. The pin host's `guild-local-ci.timer` runs a merged member head's suite within 10 minutes (see [When GitHub Actions is off](#when-github-actions-is-off)). Its pass starts `guild-pin.service`.
+2. `bin/guild-pin --auto` opens a pin bump PR for each member head that passed, and starts `guild-local-ci.service`. That runs `scripts/local-suite` on the PR head, about 10 minutes on the pin host, and its pass starts `guild-pin.service` again, which merges the PR. With Actions on, the run that opens the PR waits for CI and merges it. Manual runs can still use `bin/guild-pin --apply`.
+3. Within 2 minutes of the merge, the Surface's `guild-update.timer` builds and activates `g-<sha12>` and restarts `bopeep-watch`. A deploy takes about 12 seconds.
 4. On BLD (where `guild-exec` runs directly from `~/code/<tool>`), `guild-host-sync.timer` runs `bin/guild-host-sync` every 15 minutes to fast-forward `guild`, `roster` checkouts, and `pstack`, and `try-restart` `orderly.service` when `orderly` advances.
 5. On the Surface, `guild-pstack-sync.timer` runs the deployed `bin/guild-host-sync` every 15 minutes on pstack alone (`GUILD_SYNC_REPOS`). It leaves the Surface's `~/code/<tool>` checkouts alone, because Surface tools run from the release.
 
@@ -99,11 +101,19 @@ A GitHub delivery can start the same commands the timers run. It does not skip t
 
 - A push to a pinned member's default branch starts `guild-local-ci MEMBER SHA` only when that commit is still the live head, Actions is off, and the commit has no `local-tests` status.
 - A `local-tests` success, or a completed successful check, on that live head starts `guild-pin --auto`. The same pass on the live head of an open `pin/*` pull starts `guild-pin --auto`.
+- An opened or updated `pin/*` pull in this Guild repo starts `guild-local-ci GUILD SHA` when its head is still an open pin head, Actions is off, and the head has no `local-tests` status.
 - A merged `pin/*` pull whose merge commit is the live default head, with the pull head as a parent, starts `guild-update`. A pass on that live Guild head does too.
 
 A repeated delivery id, a stale head, and a fork pull do nothing. A delivery marker older than 7 days is removed. Open pin pulls are read with paginated REST (`GET /repos/{owner}/{repo}/pulls`, 100 per page), including from the timers. `systemd/guild-release-event-pin.service` (`local-ci,pin` on the pin host) and `systemd/guild-release-event-update.service` (`update` on the installer host) have no install section. The `guild-pin`, `guild-local-ci`, and `guild-update` timers stay the fallback.
 
 Activation still to do, and not done by installing this tree: point the existing ingress at the command with the body on stdin, set the steps on that host, and leave the timers enabled. Other open release work stays with its current owners.
+
+### Steps start the next step
+
+The release steps use the same rules without a webhook. `guild-local-ci` reports each pass it posted with `guild-release-event --after status REPO SHA`. `guild-pin` reports each pin pull it opened or merged with `guild-release-event --after pull_request NUMBER`. The command reads that repository or pull from GitHub, builds the body GitHub would deliver, and decides with the rules above. It then starts the next step's unit with `systemctl --user start --no-block`, either `guild-local-ci.service` or `guild-pin.service`. It records no delivery and needs no secret. The started unit runs its full command with its own checks and lock.
+
+- **Install step.** The installer runs on the Surface, so `--after` only reports it. A 2-minute `guild-update.timer` there picks it up. That is one changed line in a file each release already reloads, with no command from the pin host to the Surface. An idle run fetches the Guild checkout and exits in about a second. A changed unit file takes effect at the activation after the release that carries it: `guild-update` runs `systemctl --user daemon-reload` after each switch, before it moves its checkout.
+- **Lost starts.** A start sent while that unit still runs does nothing, so the work waits for the unit's timer. This happens when two members merge close together: the second member's pin PR opens on the next `guild-pin.timer` run after the first pin PR merges.
 
 ## When GitHub Actions is off
 
