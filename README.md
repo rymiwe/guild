@@ -24,6 +24,12 @@
 | [orderly](https://github.com/rymiwe/orderly) | Shows the day's work on a browser new tab page. | *Audite, audite* ("hear ye, hear ye") |
 | [thresher](https://github.com/rymiwe/thresher) | Finds small tasks in review findings and backlogs and turns them into PRs. | *Triticum a palea* ("the wheat from the chaff") |
 
+## PR review workflow
+
+All six member tools wire into one seven-stage pull request path from intake through harvest. Read the [PR review workflow guide](docs/pr-review-workflow.md) for the Mermaid diagram and stage notes, or open the standalone [HTML page](docs/pr-review-workflow.html) locally.
+
+![Seven-stage Guild PR review workflow diagram](docs/pr-review-workflow.png)
+
 ## The style sheet
 
 [`index.html`](index.html) shows the crests at several sizes, the palette, and prompts for painted character crests. [Open the style sheet on GitHub Pages](https://rymiwe.github.io/guild/).
@@ -185,7 +191,7 @@ The [Poteto watch runbook](docs/poteto-watch.md) describes proposal fields, caps
 - [Teammate PR intake proposal](docs/intake-in-guild.md) describes a proposed team setup.
 - [Outcome ledger](docs/outcome-ledger.md) defines events, backfills, and human stop counts.
 - [Poteto watch](docs/poteto-watch.md) defines proposal fields, run modes, and caps.
-- [PR review workflow](docs/pr-review-workflow.md) traces a review request through posting.
+- [PR review workflow](docs/pr-review-workflow.md) traces a pull request across all seven stages, with a standalone [HTML page](docs/pr-review-workflow.html) and [PNG export](docs/pr-review-workflow.png).
 - [Review-request gates](docs/review-request-gates.md) describes request detection and draft review rules.
 - [Poteto judge rubric v1](docs/rubric-v1.md) lists the principles and response schema.
 
