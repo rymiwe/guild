@@ -946,6 +946,19 @@ class CardLine(Base):
         rc, out, _ = self.run_eval(self.nodiff("route-internal", files=[]))
         self.assertEqual(out["letters"]["T"]["verdict"], "fail")
 
+    def test_d6_same_stem_files_are_capped_per_handoff(self):
+        # Paul's audit: h/a.0 .. h/a.47 share a stem, so they must not pass T as one handoff.
+        packed = [f"h/a.{i}" for i in range(48)]
+        rc, out, _ = self.run_eval(self.nodiff("route-internal", files=packed))
+        self.assertEqual((rc, out["letters"]["T"]["verdict"]), (11, "fail"))
+        self.assertIn("48 files in one handoff", out["letters"]["T"]["evidence"])
+        self.assertIn("limit 3", out["letters"]["T"]["evidence"])
+        rc, out, _ = self.run_eval(self.nodiff(
+            "route-internal",
+            files=["handoffs/x/audit.md", "handoffs/x/audit.diff", "handoffs/x/audit.json"]))
+        self.assertEqual(out["letters"]["T"]["verdict"], "pass")
+        self.assertIn("1 handoff (3 files)", out["letters"]["T"]["evidence"])
+
 
 class Conditions(Base):
     """Paul's 2026-11-24 ledger-fill audit: an approved row is not a blanket grant (P1, P4, P5, P6)."""
