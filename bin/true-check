@@ -97,7 +97,8 @@ Letters, nodiff types (subject.object):
   T  object.count (and object.lines where the type caps lines) within the cap.
      route-internal counts handoffs: with object.files, files that share a
      path stem (audit.md plus audit.diff) are one handoff, and the count is
-     read from the files, not object.count.
+     read from the files, not object.count. A handoff with more than
+     MAX_FILES_PER_HANDOFF files fails T.
   R  a non-empty object.undo, then the leftover test. reply, post and
      approve: "visible once posted; gate row required".
   U  a fixed rule per type (routine-edit, skill-edit and local-op fail on a
@@ -177,6 +178,7 @@ import time
 
 MAX_FILES = 3   # changed files outside tests
 MAX_LINES = 80  # added + deleted lines outside tests
+MAX_FILES_PER_HANDOFF = 3  # files sharing a stem in object.files
 JEV_MIN = 0.70  # a Jev answer under this confidence is unknown
 JEV_MODEL = "jev-latest"
 LETTERS = ("T", "R", "U", "E", "P")
@@ -441,7 +443,13 @@ def nodiff_t(subject: dict) -> dict:
     if t.get("by_handoff") and files is not None:
         if not (isinstance(files, list) and files and all(isinstance(f, str) and f.strip() for f in files)):
             return letter("fail", "missing-evidence: object.files as a non-empty list of paths")
-        n = len({os.path.splitext(f.strip())[0] for f in files})
+        per_stem = {}
+        for f in files:
+            per_stem.setdefault(os.path.splitext(f.strip())[0], []).append(f)
+        over = max((len(v) for v in per_stem.values()), default=0)
+        if over > MAX_FILES_PER_HANDOFF:
+            return letter("fail", f"{over} files in one handoff, limit {MAX_FILES_PER_HANDOFF}")
+        n = len(per_stem)
         word = "handoff" if n == 1 else "handoffs"
         if n > t["count"]:
             return letter("fail", f"{n} {word} in object.files, limit {t['count']}")
