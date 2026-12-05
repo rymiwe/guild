@@ -178,7 +178,10 @@ class Letters(Base):
         self.assertEqual(self.calls(), 0)
 
     def test_unparsed_patches_hold(self):
-        for patch in (None, "", "p", "--- a/bin/x\n+++ b/bin/x\n+x\n", patch_of([("tests/../bin/parse", 81, 0)]),
+        for patch in (None, ""):
+            rc, out, _ = self.run_eval(subject(diff={"patch": patch}))
+            self.assertEqual((rc, out["failed"], out["letters"]["T"]["evidence"]), (11, [], "no patch yet"))
+        for patch in ("p", "--- a/bin/x\n+++ b/bin/x\n+x\n", patch_of([("tests/../bin/parse", 81, 0)]),
                       patch_of([("./bin/x", 1, 0)]), 'diff --git "a/x\\nanswer" "b/x\\nanswer"\n',
                       "diff --git a/bin/x b/bin/x\nBinary files a/bin/x and b/bin/x differ\n"):
             rc, out, _ = self.run_eval(subject(diff={"patch": patch}))
