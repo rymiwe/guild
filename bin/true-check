@@ -126,9 +126,10 @@ unverified". The judge's family is the seat record's. With no seat record
 family unverified: no seat record". TRUE_CHECK_SEATS=route asks
 `seat-usage --route review --json` instead, at call time and from an empty
 dir (no repo, so no company seat): --builder-vendor is the builder's vendor
-(or the default family's), and a pick that is Opus or repeats a family is
-skipped by adding its vendor to --exclude-vendor. A route ask holds with
-seat-usage's reason. These seat and family holds are unknown,
+(or the default family's). A pick is skipped, by adding its vendor to
+--exclude-vendor, when it is Opus, repeats a family, or is not a seat
+judge-ask launches (JUDGE_SEATS: runner, seat, vendor and model must agree).
+A route ask or a non-zero exit holds with seat-usage's reason. These seat and family holds are unknown,
 not fail: no judge looked. judge-ask's self-reported family is only
 logged; one that differs from the seat holds ("judge family mismatch"). A judge
 of the builder's family holds. An E pass must cite (answers.E.cites) one of
@@ -577,6 +578,26 @@ def load_seats() -> list[dict] | None:
 
 # Seat families -> the vendor names `seat-usage --route review` takes.
 ROUTE_VENDORS = {"claude": "anthropic", "gpt": "openai", "gemini": "google", "grok": "xai"}
+# The seats bin/judge-ask can launch. Each runner on its seat serves one vendor;
+# agy serves Google only for these models. (runner, seat) -> (vendor, model prefix).
+JUDGE_SEATS = {("codex", "chatgpt"): ("openai", ""), ("agy", "google"): ("google", "gemini-"),
+               ("claude", "claude"): ("anthropic", "")}
+
+
+def runner_model(runner) -> str | None:
+    """The model a runner argv launches: the value after -m or --model."""
+    if not (isinstance(runner, list) and all(isinstance(a, str) for a in runner)):
+        return None
+    return next((runner[i + 1] for i, a in enumerate(runner[:-1]) if a in ("-m", "--model")), None)
+
+
+def launchable(seat: dict) -> bool:
+    """judge-ask can launch SEAT, and its vendor and model are the ones that runner serves there."""
+    model = runner_model(seat.get("runner"))
+    if not model or model != seat.get("model"):
+        return False
+    vendor, prefix = JUDGE_SEATS.get((seat["runner"][0], seat.get("seat")), (None, None))
+    return vendor is not None and vendor == seat.get("vendor") and model.startswith(prefix)
 
 
 def route_seat(avoid: str, skip: list[str]) -> tuple[dict | None, str]:
@@ -589,6 +610,9 @@ def route_seat(avoid: str, skip: list[str]) -> tuple[dict | None, str]:
             cp = subprocess.run(argv, cwd=empty, text=True, capture_output=True, timeout=120)
         except (OSError, subprocess.TimeoutExpired) as e:
             return None, f"seat-usage failed: {type(e).__name__}"
+    if cp.returncode != 0:
+        tail = cp.stderr.strip().splitlines()[-1:]
+        return None, f"seat-usage exit {cp.returncode}" + (f": {tail[0][:160]}" if tail else "")
     try:
         route = json.loads(cp.stdout)[0]
         why = str(route.get("reason") or "")[:160]
@@ -597,7 +621,7 @@ def route_seat(avoid: str, skip: list[str]) -> tuple[dict | None, str]:
     try:
         row = route["reviewers"][0] if route.get("mode") != "ask" else {}
         seat = {"family": family_of(row["vendor"]), "vendor": row["vendor"], "seat": row["seat"],
-                "model": row["model"], "effort": row.get("effort"), "runner": row["runner"]}
+                "model": runner_model(row["runner"]), "effort": row.get("effort"), "runner": row["runner"]}
     except (LookupError, TypeError):
         return None, f"seat-usage seated no judge: {why}"
     if not seat["family"] or not isinstance(seat["runner"], list):
@@ -619,7 +643,8 @@ def route_reviewers(builder: str | None) -> tuple[list[dict] | None, str]:
         if seat is None:
             return None, ("" if builder else "builder family unverified: ") + why
         skip.append(seat["vendor"])
-        if seat["family"] != avoid and not is_opus(seat) and all(s["family"] != seat["family"] for s in picked):
+        if (launchable(seat) and seat["family"] != avoid and not is_opus(seat)
+                and all(s["family"] != seat["family"] for s in picked)):
             picked.append(seat)
             notes.append(why)
     if len(picked) < need:

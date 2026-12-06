@@ -6,10 +6,11 @@ usage: judge-ask REQUEST.json
 REQUEST is true-check's judge request: state, questions, principles, and seat,
 the seat record `seat-usage --route review` gave true-check
 ({family, vendor, seat, model, effort, runner}). The runner argv names the CLI.
-Only these personal seats launch:
-  codex on chatgpt, agy on google, claude on claude.
-Any other seat (a company seat, Cursor, Grok) or a seat with no runner exits 3
-and calls no model, so true-check holds E and P unknown.
+Only true-check's JUDGE_SEATS launch, all personal: codex on chatgpt
+(OpenAI), agy on google (Google, gemini- models), claude on claude
+(Anthropic). The seat's vendor and model must be the ones its runner serves
+there. Any other seat (a company seat, Cursor, Grok) or a seat with no runner
+exits 3 and calls no model, so true-check holds E and P unknown.
 
 Every launch has no tools and runs from an empty temp dir: codex in its
 read-only sandbox, ephemeral; agy as an agent with an empty tool list, in its
@@ -39,11 +40,12 @@ import uuid
 HERE = os.path.dirname(os.path.realpath(__file__))
 DEFAULT_TIMEOUT = 150.0
 EFFORTS = {"low", "medium", "high", "xhigh"}
-# runner name -> (the one seat it may draw on, the flags that keep it tool-less)
+# runner name -> the flags that keep it tool-less. Which seats it may draw on is
+# true-check's JUDGE_SEATS.
 LAUNCH = {
-    "codex": ("chatgpt", ["-s", "read-only", "--skip-git-repo-check", "--ephemeral"]),
-    "agy": ("google", ["--agent", "judge", "--disable-slash-commands", "--sandbox"]),
-    "claude": ("claude", ["--tools", "", "--permission-mode", "dontAsk", "--output-format", "text"]),
+    "codex": ["-s", "read-only", "--skip-git-repo-check", "--ephemeral"],
+    "agy": ["--agent", "judge", "--disable-slash-commands", "--sandbox"],
+    "claude": ["--tools", "", "--permission-mode", "dontAsk", "--output-format", "text"],
 }
 AGENT = """---
 name: judge
@@ -65,7 +67,7 @@ class Refused(Exception):
     pass
 
 
-def launch(seat, budget: float) -> tuple[str, str]:
+def launch(seat, budget: float, tc) -> tuple[str, str]:
     """The shell command for SEAT (prompt on stdin) and the runner name, or Refused."""
     if not isinstance(seat, dict):
         raise Refused("no seat in the request")
@@ -73,9 +75,10 @@ def launch(seat, budget: float) -> tuple[str, str]:
     if not (isinstance(runner, list) and runner and all(isinstance(a, str) for a in runner)):
         raise Refused(f"seat {seat.get('family')} names no runner")
     name = runner[0]
-    if name not in LAUNCH or LAUNCH[name][0] != seat.get("seat"):
-        raise Refused(f"no launch for runner {name} on seat {seat.get('seat')}")
-    argv = runner + LAUNCH[name][1]
+    if not tc.launchable(seat):
+        raise Refused(f"no launch for runner {name} on seat {seat.get('seat')} "
+                      f"as {seat.get('vendor')}/{seat.get('model')}")
+    argv = runner + LAUNCH[name]
     if name == "codex":
         if seat.get("effort") in EFFORTS:
             argv += ["-c", f"model_reasoning_effort={seat['effort']}"]
@@ -113,12 +116,12 @@ def main(argv: list[str]) -> int:
         return 2
     seat = req.get("seat") if isinstance(req, dict) else None
     budget = float(os.environ.get("JUDGE_ASK_TIMEOUT") or DEFAULT_TIMEOUT)
+    pj = poteto_judge()
     try:
-        cmd, name = launch(seat, budget)
+        cmd, name = launch(seat, budget, pj.true_check())
     except Refused as e:
         print(f"judge-ask: {e}", file=sys.stderr)
         return 3
-    pj = poteto_judge()
     t0 = time.monotonic()
     with tempfile.TemporaryDirectory() as empty:
         if name == "agy":
