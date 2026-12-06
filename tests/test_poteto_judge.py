@@ -392,6 +392,8 @@ class JudgeAsk(unittest.TestCase):
                      {"family": "grok", "vendor": "xai", "seat": "grok", "model": "grok-native",
                       "runner": ["grok", "--model", "grok-native"]},
                      dict(CODEX, seat="chatgpt-work"), dict(AGY, seat="google-work"),
+                     dict(CODEX, vendor="google"), dict(AGY, model="claude-opus-5-5-high"),
+                     dict(AGY, runner=["agy", "--model", "claude-opus-5-5-high"]),
                      dict(CODEX, runner=["/tmp/codex", "exec", "-m", "gpt-6.2-astra"]),
                      {"family": "gpt", "model": "g"}, None):
             p = self.ask(seat)

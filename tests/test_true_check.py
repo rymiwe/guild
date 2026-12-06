@@ -45,6 +45,7 @@ rows = [r for r in json.load(open(os.path.join(d, "route-rows.json"))) if r["ven
 print(json.dumps([{"role": "review", "mode": "default" if rows else "ask",
                    "reason": "ranked" if rows else "0 eligible: ask the human",
                    "reviewers": rows[:1], "skipped": []}]))
+sys.exit(int(os.environ.get("FAKE_ROUTE_EXIT", "0")))
 """
 
 
@@ -56,6 +57,7 @@ ASTRA = route_row("openai", "gpt-6.2-astra", "chatgpt", ["codex", "exec", "-m", 
 ARGON = route_row("google", "gemini-pro-orchestrator-argon", "google", ["agy", "--model", "gemini-pro-orchestrator-argon"])
 FABLE = route_row("anthropic", "fable", "claude", ["claude", "-p", "--model", "fable"])
 OPUS = route_row("anthropic", "claude-opus-5-5-high", "google", ["agy", "--model", "claude-opus-5-5-high"])
+GROK = route_row("xai", "grok-native", "grok", ["grok", "--model", "grok-native"])
 
 
 def jev(e="pass", p="pass", conf=0.9, family="gpt", principle=None, cites="tests/test_parse.py"):
@@ -1396,6 +1398,36 @@ class RouteSeats(Base):
         first, second = (c["argv"] for c in self.route_calls())
         self.assertEqual(self.excluded(second), ["anthropic"])
         self.assertEqual(self.seat()["family"], "gpt")
+
+    def test_a_seat_judge_ask_cannot_launch_is_skipped_and_selection_goes_on(self):
+        self.env["TRUE_CHECK_DEFAULT_FAMILY"] = "claude"
+        self.answers([jev(family=None), jev(family=None)])
+        self.route_rows(GROK, ASTRA, ARGON)
+        s = subject()
+        s.pop("builder")
+        rc, out, _ = self.run_eval(s)
+        self.assertEqual((rc, self.calls()), (0, 2))
+        self.assertEqual(self.excluded(self.route_calls()[-1]["argv"]), ["xai", "openai"])
+        self.assertIn("two-family fallback: gpt, gemini", out["reviewers"][0])
+
+    def test_a_row_whose_vendor_is_not_the_launched_clis_is_skipped(self):
+        # The row says google, but the runner is the OpenAI CLI: its family would be misread.
+        self.route_rows(dict(ASTRA, vendor="google"), ASTRA)
+        rc, out, _ = self.run_eval(subject())
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.excluded(self.route_calls()[-1]["argv"]), ["google"])
+        self.assertEqual(self.seat()["family"], "gpt")
+
+    def test_a_row_naming_another_model_than_its_runner_is_skipped(self):
+        self.route_rows(dict(ARGON, runner=["agy", "--model", "claude-opus-5-5-high"]), ASTRA)
+        rc, out, _ = self.run_eval(subject())
+        self.assertEqual((rc, self.seat()["family"]), (0, "gpt"))
+
+    def test_a_failed_route_seats_nobody_even_with_a_row(self):
+        self.env["FAKE_ROUTE_EXIT"] = "1"
+        rc, out, _ = self.run_eval(subject())
+        self.assertEqual((rc, self.calls()), (11, 0))
+        self.assertIn("seat-usage exit 1", out["letters"]["E"]["evidence"])
 
     def test_no_seat_usage_holds(self):
         self.env["PATH"] = "/usr/bin:/bin"
