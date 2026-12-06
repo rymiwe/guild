@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""true-options: one TRUE cell per card option, from guild true-check. Never edits true-check.
+
+usage: true-options DECISION_ID
+
+Reads the scorecard rows for DECISION_ID (latest present "options" and "true"
+win, the way decision-options merges), and for each option letter:
+  - "true" has no block for it: "<L> ? no action type", never evaluated;
+  - its block's action is "none" (Skip, Hold, Wait, Keep): "<L> no action",
+    never sent to true-check;
+  - otherwise the block becomes SUBJECT.json (goal defaults to the option
+    label) and runs through `true-check eval SUBJECT.json --no-jev`.
+A block is a true-check subject without the goal, for example
+  {"action": "route-internal", "object": {"kind": "handoff-files", "count": 1,
+   "undo": "..."}, "evidence": ["path"], "builder": {"run_id": "..."}}.
+
+Phase 1 (Ryan's card 97606069eb7e, 2026-12-05): T, R, U and never-gated only.
+TRUE_CHECK_SEATS is dropped from true-check's environment, so E and P hold
+before any judge call ("no seat record") and no model is called. Cells:
+  T/R/U  ✓ pass · ✗ fail · ? unknown
+  E/P    – when a rule letter already holds (not judged), else ?
+  "<L> 🔒 <action>: always Ryan" for a never-gated action
+  "<L> ? no patch yet" for a code option with no diff.patch yet
+  " → TRUE-allowed" or " → gate: <id>" when true-check allows the action
+  (information only; the card still goes to Ryan).
+One "↳" line follows when a T, R or U cell is not a pass or an action is
+unknown: "<L> <letter>: <true-check evidence, 60 chars max>".
+
+Prints one JSON object {"line", "options"}; "line" is the card text (one or
+two lines). Exit 0 on success; 1 when DECISION_ID has no logged options, the
+log is unreadable, or true-check fails (its exit is neither 0 nor 11, or it
+prints no result); 2 on usage. The caller (decision-options) shows
+"🤖 TRUE · unavailable (<reason>)" on any non-zero exit and never blocks a card.
+
+Env: HITL_SCORECARD_LOG | SCORECARD_FILE (log); GUILD_GATE_LEDGER passes
+through to true-check; TRUE_OPTIONS_CHECK names another true-check, for tests.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+DEFAULT_LOG = os.path.expanduser("~/agent-data/fleet/experiments/hitl-scorecard/log.jsonl")
+NO_ACTION = "none"
+REASON_MAX = 60
+RULE_LETTERS = ("T", "R", "U")
+MARK = {"pass": "✓", "fail": "✗", "unknown": "?"}
+NOT_JUDGED = "not judged: a rule letter already holds"
+NO_PATCH = "no patch yet"
+
+
+class Failed(Exception):
+    pass
+
+
+def log_path() -> str:
+    return os.environ.get("HITL_SCORECARD_LOG") or os.environ.get("SCORECARD_FILE") or DEFAULT_LOG
+
+
+def merged_rows(did: str, path: str) -> dict:
+    merged = {}
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(r, dict) and r.get("decision_id") == did:
+                for k in ("options", "true"):
+                    if r.get(k) is not None:
+                        merged[k] = r[k]
+    return merged
+
+
+def run_check(subject: dict) -> dict:
+    exe = os.environ.get("TRUE_OPTIONS_CHECK") or os.path.join(HERE, "true-check")
+    env = {k: v for k, v in os.environ.items() if k != "TRUE_CHECK_SEATS"}
+    with tempfile.TemporaryDirectory() as tmp:
+        sp = os.path.join(tmp, "SUBJECT.json")
+        with open(sp, "w") as f:
+            json.dump(subject, f)
+        try:
+            cp = subprocess.run([exe, "eval", sp, "--no-jev"], text=True, capture_output=True,
+                                timeout=60, env=env)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise Failed(f"true-check failed: {type(e).__name__}")
+    if cp.returncode not in (0, 11):
+        raise Failed(f"true-check exit {cp.returncode}")
+    try:
+        res = json.loads(cp.stdout)
+    except ValueError:
+        raise Failed("true-check printed no JSON")
+    if not isinstance(res, dict) or not isinstance(res.get("letters"), dict):
+        raise Failed("true-check printed no result")
+    return res
+
+
+def clip(s: str) -> str:
+    s = " ".join(str(s).split())
+    return s if len(s) <= REASON_MAX else s[:REASON_MAX]
+
+
+def option_cell(key: str, label: str, block) -> tuple[str, list[str], dict]:
+    if not isinstance(block, dict) or not block.get("action"):
+        return f"{key} ? no action type", [], {"action": None}
+    action = block["action"]
+    if action == NO_ACTION:
+        return f"{key} no action", [], {"action": NO_ACTION, "no_action": True}
+    subject = {"goal": label, **block}
+    res = run_check(subject)
+    letters = res["letters"]
+    reason = str(res.get("allow_reason") or "")
+    info = {"action": action, "letters": {k: (letters.get(k) or {}).get("verdict") for k in letters},
+            "reasons": {k: (letters.get(k) or {}).get("evidence") for k in letters},
+            "allowed": res.get("allowed") is True, "allow_reason": reason, "gate": block.get("gate")}
+    if reason.startswith("never gated:"):
+        return f"{key} 🔒 {action}: always Ryan", [], info
+    if reason.startswith("unknown action"):
+        return f"{key} ? no action type", [f"{key} {clip(reason)}"], info
+    ev = {k: (letters.get(k) or {}).get("evidence") for k in "TRUEP"}
+    if all(v == NO_PATCH for v in ev.values()):
+        return f"{key} ? no patch yet", [], info
+    cells, reasons = [], []
+    for k in RULE_LETTERS:
+        v = (letters.get(k) or {}).get("verdict")
+        cells.append(k + MARK.get(v, "?"))
+        if v != "pass":
+            reasons.append(f"{key} {k}: {clip(ev[k] or 'no evidence')}")
+    for k in ("E", "P"):
+        cells.append(k + ("–" if ev[k] == NOT_JUDGED else "?"))
+    cell = f"{key} " + " ".join(cells)
+    if info["allowed"]:
+        cell += f" → gate: {block['gate']}" if block.get("gate") else " → TRUE-allowed"
+    return cell, reasons, info
+
+
+def true_options(did: str) -> dict | None:
+    merged = merged_rows(did, log_path())
+    opts = merged.get("options")
+    if not isinstance(opts, dict) or not opts:
+        return None
+    blocks = merged.get("true") if isinstance(merged.get("true"), dict) else {}
+    cells, reasons, out = [], [], {}
+    for key in opts:
+        cell, why, info = option_cell(key, opts[key], blocks.get(key))
+        cells.append(cell)
+        reasons += why
+        out[key] = info
+    line = "🤖 TRUE · " + " · ".join(cells)
+    if reasons:
+        line += "\n↳ " + " · ".join(reasons)
+    return {"line": line, "options": out}
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 1 or argv[0].startswith("-"):
+        print(__doc__, file=sys.stderr)
+        return 2
+    try:
+        out = true_options(argv[0])
+    except OSError as e:
+        print(f"true-options: log unreadable: {e}", file=sys.stderr)
+        return 1
+    except Failed as e:
+        print(f"true-options: {e}", file=sys.stderr)
+        return 1
+    if out is None:
+        print(f"true-options: no logged options for {argv[0]}", file=sys.stderr)
+        return 1
+    print(json.dumps(out, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

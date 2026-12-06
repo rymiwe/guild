@@ -21,7 +21,8 @@ outward, and whether it needs a gate-ledger row:
   nodiff: reply, post, approve (PR review; outward, need a row; with a
           diff.patch, reply and post keep the diff path), route-internal,
           reminder (local, no row), calendar-hold, routine-edit, memory-write,
-          skill-edit (need a row)
+          skill-edit, local-op (ordinary local work such as starting a daemon;
+          need a row)
 Never gated (NEVER_GATED): send, purchase, delete, account-change, booking,
 phishing.
 They hold with "never gated: <action> always goes to Ryan" before any letter
@@ -69,11 +70,23 @@ notes is prose (the status trail); it is rendered, never read. Marking a PR
 ready has no action type, so it holds as unknown.
 The ledger is $GUILD_GATE_LEDGER or ~/.config/guild/gate-ledger.json.
 
+R, every type (Ryan's 12-03 wording): pass when "The undo is easy, and every
+remaining consequence is one Ryan already accepts."; fail when "The undo is
+hard, or a surviving consequence is one Ryan has not already accepted." The
+rules below test the undo. The leftover test is shared: subject.leftover, when
+present, lists what survives the undo as [{"consequence": "...", "accepted":
+"where Ryan already accepted it (a gate row, card or rule)"}]; any entry
+without a non-empty accepted fails R, and a leftover that is not that list
+fails R. No leftover key means the caller declares that nothing survives (a
+claim, like object.count).
+
 Letters, diff types:
   T trivial      rule: at most MAX_FILES files and MAX_LINES lines outside tests.
   R reversible   rule: one git revert undoes it: every path is a test or on the ORDINARY allowlist, none
                  is a migration, schema, lockfile or dependency, and no
-                 force-push.
+                 force-push; then the leftover test.
+  With no diff.patch yet (a code option on a card, before the build), every
+  letter is unknown "no patch yet"; a patch git rejects still fails.
   U unrisky      rule: every path is a test or ORDINARY, and none is an auth,
                  permission, secret, CI or gate path. On a PR
                  (action merge, post, reply or approve, or any subject with "pr"),
@@ -82,10 +95,14 @@ Letters, diff types:
                  holds.
 Letters, nodiff types (subject.object):
   T  object.count (and object.lines where the type caps lines) within the cap.
-  R  a non-empty object.undo. reply, post and approve: "visible once posted;
-     gate row required".
-  U  a fixed rule per type (routine-edit and skill-edit fail on a gate, guard,
-     hook, auth, secret, pace, send, purchase or pay name; reply, post and
+     route-internal counts handoffs: with object.files, files that share a
+     path stem (audit.md plus audit.diff) are one handoff, and the count is
+     read from the files, not object.count. A handoff with more than
+     MAX_FILES_PER_HANDOFF files fails T.
+  R  a non-empty object.undo, then the leftover test. reply, post and
+     approve: "visible once posted; gate row required".
+  U  a fixed rule per type (routine-edit, skill-edit and local-op fail on a
+     gate, guard, hook, auth, secret, pace, send, purchase or pay name; reply, post and
      approve need risk:low on the exact head). Caller-supplied letters are
      never read.
   E evidently    judged by one judge from a family other than the builder's.
@@ -93,7 +110,7 @@ Letters, nodiff types (subject.object):
 
 E fails without a judge call when subject.evidence is missing or empty: a
 list of paths, http(s) links or raw output of 20 or more characters. E and P
-hold without a judge call when a diff type's diff.patch is missing or longer
+hold without a judge call when a diff type's diff.patch is longer
 than PATCH_MAX. A nodiff judge reads goal, object and evidence.
 
 Builder family (reviewer independence). It comes from a record, never from the
@@ -106,7 +123,8 @@ the seat list ($TRUE_CHECK_SEATS, a JSON list of {"family", "model"}); both
 must pass. Fewer than two eligible families holds: "builder family
 unverified". The judge's family is the seat record's. With no seat record
 (TRUE_CHECK_SEATS unset or unreadable) E and P hold before any call: "judge
-family unverified: no seat record". judge-ask's self-reported family is only
+family unverified: no seat record". These seat and family holds are unknown,
+not fail: no judge looked. judge-ask's self-reported family is only
 logged; one that differs from the seat holds ("judge family mismatch"). A judge
 of the builder's family holds. An E pass must cite (answers.E.cites) one of
 subject.evidence, or E is unknown.
@@ -160,6 +178,7 @@ import time
 
 MAX_FILES = 3   # changed files outside tests
 MAX_LINES = 80  # added + deleted lines outside tests
+MAX_FILES_PER_HANDOFF = 3  # files sharing a stem in object.files
 JEV_MIN = 0.70  # a Jev answer under this confidence is unknown
 JEV_MODEL = "jev-latest"
 LETTERS = ("T", "R", "U", "E", "P")
@@ -294,6 +313,25 @@ def first_match(files: list[dict], rules) -> str | None:
     return None
 
 
+def leftover(subject: dict) -> tuple[str | None, str]:
+    """R's leftover test: (fail reason or None, pass note). Every surviving consequence needs an acceptance."""
+    if "leftover" not in subject:
+        return None, ""
+    items = subject["leftover"]
+    if not isinstance(items, list):
+        return "leftover must be a list of {consequence, accepted}", ""
+    notes = []
+    for item in items:
+        what = item.get("consequence") if isinstance(item, dict) else None
+        if not isinstance(what, str) or not what.strip():
+            return "leftover entry without a consequence", ""
+        ok = item.get("accepted")
+        if not isinstance(ok, str) or not ok.strip():
+            return f"surviving consequence Ryan has not already accepted: {what.strip()}", ""
+        notes.append(f"{what.strip()} ({ok.strip()})")
+    return None, ("; leftover accepted: " + "; ".join(notes)) if notes else ""
+
+
 def check_r(subject: dict) -> dict:
     files = diff_files(subject)
     if files is None:
@@ -303,7 +341,10 @@ def check_r(subject: dict) -> dict:
     hit = first_match(files, ONE_WAY)
     if hit:
         return letter("fail", f"not shown reversible: {hit}")
-    return letter("pass", "no migration, schema, lockfile or dependency path; no force-push")
+    why, note = leftover(subject)
+    if why:
+        return letter("fail", f"not shown reversible: {why}")
+    return letter("pass", "no migration, schema, lockfile or dependency path; no force-push" + note)
 
 
 PR_ACTIONS = ("merge", "post", "reply", "approve")
@@ -357,12 +398,13 @@ ACTION_TYPES = {
     "reply":          {"kind": "nodiff", "outward": True,  "needs_row": True,  "count": 1, "pr_review": True},
     "post":           {"kind": "nodiff", "outward": True,  "needs_row": True,  "count": 1, "pr_review": True},
     "approve":        {"kind": "nodiff", "outward": True,  "needs_row": True,  "count": 1, "pr_review": True},
-    "route-internal": {"kind": "nodiff", "outward": False, "needs_row": False, "count": 1},
+    "route-internal": {"kind": "nodiff", "outward": False, "needs_row": False, "count": 1, "by_handoff": True},
     "reminder":       {"kind": "nodiff", "outward": False, "needs_row": False, "count": 1},
     "calendar-hold":  {"kind": "nodiff", "outward": False, "needs_row": True,  "count": 1},
     "routine-edit":   {"kind": "nodiff", "outward": False, "needs_row": True,  "count": 1, "lines": 20},
     "memory-write":   {"kind": "nodiff", "outward": False, "needs_row": True,  "count": 1},
     "skill-edit":     {"kind": "nodiff", "outward": False, "needs_row": True,  "count": 1, "lines": 20},
+    "local-op":       {"kind": "nodiff", "outward": False, "needs_row": True,  "count": 1},
 }
 NEVER_GATED = ("send", "purchase", "delete", "account-change", "booking", "phishing")
 # pstack principle names; a P fail must name one.
@@ -397,6 +439,21 @@ def nodiff_t(subject: dict) -> dict:
     t, obj = ACTION_TYPES[subject["action"]], subject.get("object")
     if not isinstance(obj, dict):
         return letter("fail", "missing-evidence: object")
+    files = obj.get("files")
+    if t.get("by_handoff") and files is not None:
+        if not (isinstance(files, list) and files and all(isinstance(f, str) and f.strip() for f in files)):
+            return letter("fail", "missing-evidence: object.files as a non-empty list of paths")
+        per_stem = {}
+        for f in files:
+            per_stem.setdefault(os.path.splitext(f.strip())[0], []).append(f)
+        over = max((len(v) for v in per_stem.values()), default=0)
+        if over > MAX_FILES_PER_HANDOFF:
+            return letter("fail", f"{over} files in one handoff, limit {MAX_FILES_PER_HANDOFF}")
+        n = len(per_stem)
+        word = "handoff" if n == 1 else "handoffs"
+        if n > t["count"]:
+            return letter("fail", f"{n} {word} in object.files, limit {t['count']}")
+        return letter("pass", f"{n} {word} ({len(files)} files) (limit {t['count']})")
     count = obj.get("count")
     if isinstance(count, bool) or not isinstance(count, int) or count < 0:
         return letter("fail", "missing-evidence: object.count")
@@ -419,7 +476,10 @@ def nodiff_r(subject: dict) -> dict:
     undo = obj.get("undo")
     if not isinstance(undo, str) or not undo.strip():
         return letter("fail", "missing-evidence: object.undo (a one-step undo)")
-    return letter("pass", f"undo: {undo.strip()}")
+    why, note = leftover(subject)
+    if why:
+        return letter("fail", f"not shown reversible: {why}")
+    return letter("pass", f"undo: {undo.strip()}{note}")
 
 
 def nodiff_u(subject: dict) -> dict:
@@ -430,7 +490,7 @@ def nodiff_u(subject: dict) -> dict:
         if why:
             return letter("fail", why)
         return letter("pass", f"risk:low bound to head {subject['pr']['head'][:12]}")
-    if action in ("routine-edit", "skill-edit"):
+    if action in ("routine-edit", "skill-edit", "local-op"):
         name = obj.get("name")
         if not isinstance(name, str) or not name.strip():
             return letter("fail", "missing-evidence: object.name")
@@ -661,15 +721,14 @@ def judge_ep(subject: dict, nodiff: bool, builder: str | None) -> tuple[dict, in
     if not isinstance(subject.get("goal"), str) or not subject["goal"].strip():
         return {k: letter("fail", "missing-evidence: goal") for k in ("E", "P")}, 0, []
     if not nodiff:
-        patch = subject.get("diff", {}).get("patch") if isinstance(subject.get("diff"), dict) else None
-        if not isinstance(patch, str) or not patch.strip():
-            return {k: letter("fail", "missing-evidence: diff.patch") for k in ("E", "P")}, 0, []
+        patch = subject["diff"]["patch"]  # evaluate holds "no patch yet" before a diff type gets here
         if len(patch) > PATCH_MAX:
             return {k: letter("fail", f"diff.patch is over {PATCH_MAX} characters, so the judge cannot read all of it")
                     for k in ("E", "P")}, 0, []
     reviewers, why = pick_reviewers(builder)
     if reviewers is None:
-        return {k: letter("fail", why) for k in ("E", "P")}, 0, [why]
+        # No judge looked: a seat or family hold is unknown, never a judged fail.
+        return {k: letter("unknown", why) for k in ("E", "P")}, 0, [why]
     merged, calls = None, 0
     for seat in reviewers:
         got, n = one_reviewer(subject, nodiff, builder, seat)
@@ -1187,6 +1246,8 @@ def evaluate(subject: dict, jev: bool = True, spend: bool = False) -> dict:
     if action not in ACTION_TYPES:
         return held(subject, f"unknown action {action!r}", "not judged: unknown action")
     nodiff = uses_nodiff(subject)
+    if not nodiff and not has_patch(subject):
+        return held(subject, "TRUE(+P) holds", "no patch yet")
     if nodiff:
         letters = {"T": nodiff_t(subject), "R": nodiff_r(subject), "U": nodiff_u(subject)}
     else:

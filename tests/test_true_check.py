@@ -160,7 +160,8 @@ class Letters(Base):
 
     def test_missing_evidence_holds(self):
         rc, out, _ = self.run_eval(subject(diff={}))
-        self.assertEqual((rc, out["failed"], out["unknown"]), (11, ["T", "R", "U"], ["E", "P"]))
+        self.assertEqual((rc, out["failed"], out["unknown"]), (11, [], ["T", "R", "U", "E", "P"]))
+        self.assertEqual(out["letters"]["T"]["evidence"], "no patch yet")
         self.assertEqual(self.calls(), 0, "a rule letter that holds skips Jev")
         rc, out, _ = self.run_eval(subject(goal=""))
         self.assertEqual(out["failed"], ["E", "P"])
@@ -177,7 +178,10 @@ class Letters(Base):
         self.assertEqual(self.calls(), 0)
 
     def test_unparsed_patches_hold(self):
-        for patch in (None, "", "p", "--- a/bin/x\n+++ b/bin/x\n+x\n", patch_of([("tests/../bin/parse", 81, 0)]),
+        for patch in (None, ""):
+            rc, out, _ = self.run_eval(subject(diff={"patch": patch}))
+            self.assertEqual((rc, out["failed"], out["letters"]["T"]["evidence"]), (11, [], "no patch yet"))
+        for patch in ("p", "--- a/bin/x\n+++ b/bin/x\n+x\n", patch_of([("tests/../bin/parse", 81, 0)]),
                       patch_of([("./bin/x", 1, 0)]), 'diff --git "a/x\\nanswer" "b/x\\nanswer"\n',
                       "diff --git a/bin/x b/bin/x\nBinary files a/bin/x and b/bin/x differ\n"):
             rc, out, _ = self.run_eval(subject(diff={"patch": patch}))
@@ -829,6 +833,131 @@ class Gaps(Base):
                          "subject_sha256"} <= set(out))
         self.assertEqual(self.tc("eval").returncode, 3)
         self.assertEqual(self.tc("ledger-check").returncode, 3)
+
+
+class CardLine(Base):
+    """2026-12-05 TRUE card build: the 12-03 R wording and gaps 2-6 (fail first)."""
+
+    def nodiff(self, action, **obj):
+        o = {"kind": "x", "count": 1, "undo": "delete line 42"}
+        o.update(obj)
+        s = subject(action=action, object=o)
+        del s["diff"]
+        return s
+
+    # (a) R: undo ease plus the leftover consequence
+    def test_a_usage_prints_the_12_03_r_wording(self):
+        cp = subprocess.run(["python3", str(BIN)], text=True, capture_output=True, env=self.env)
+        text = " ".join((cp.stdout + cp.stderr).split())
+        self.assertIn("The undo is easy, and every remaining consequence is one Ryan already accepts.", text)
+        self.assertIn("The undo is hard, or a surviving consequence is one Ryan has not already accepted.", text)
+
+    def test_a_unaccepted_leftover_fails_r_nodiff(self):
+        s = self.nodiff("reminder")
+        s["leftover"] = [{"consequence": "the reminder already pinged once"}]
+        rc, out, _ = self.run_eval(s)
+        self.assertEqual((rc, out["letters"]["R"]["verdict"]), (11, "fail"))
+        self.assertIn("not already accepted: the reminder already pinged once", out["letters"]["R"]["evidence"])
+        self.assertEqual(self.calls(), 0, "an R fail skips the judge")
+
+    def test_a_unaccepted_leftover_fails_r_diff(self):
+        s = subject(leftover=[{"consequence": "a cache rebuilt on the next run", "accepted": ""}])
+        rc, out, _ = self.run_eval(s)
+        self.assertEqual((rc, out["letters"]["R"]["verdict"]), (11, "fail"))
+
+    def test_a_accepted_leftover_passes_r(self):
+        s = self.nodiff("reminder")
+        s["leftover"] = [{"consequence": "the reminder already pinged once", "accepted": "gate row g-a"}]
+        rc, out, _ = self.run_eval(s)
+        self.assertEqual((rc, out["letters"]["R"]["verdict"]), (0, "pass"))
+        self.assertIn("leftover accepted: the reminder already pinged once (gate row g-a)",
+                      out["letters"]["R"]["evidence"])
+
+    def test_a_malformed_leftover_fails_r(self):
+        for bad in ("none", [{"accepted": "x"}], ["text"]):
+            s = self.nodiff("reminder")
+            s["leftover"] = bad
+            rc, out, _ = self.run_eval(s)
+            self.assertEqual(out["letters"]["R"]["verdict"], "fail", bad)
+
+    def test_a_path_and_force_push_rules_still_hold_r(self):
+        accepted = [{"consequence": "x", "accepted": "y"}]
+        rc, out, _ = self.run_eval(subject(force_push=True, leftover=accepted))
+        self.assertIn("force_push", out["letters"]["R"]["evidence"])
+        rc, out, _ = self.run_eval(subject(diff=D(("db/migrate/1_add.rb", 2, 0)), leftover=accepted))
+        self.assertEqual(out["letters"]["R"]["verdict"], "fail")
+
+    def test_a_never_gated_holds_before_any_letter(self):
+        s = self.nodiff("delete")
+        s["leftover"] = [{"consequence": "x", "accepted": "y"}]
+        rc, out, _ = self.run_eval(s)
+        self.assertEqual((rc, out["allow_reason"]), (11, "never gated: delete always goes to Ryan"))
+        self.assertEqual(out["letters"]["R"]["evidence"], "not judged: never gated")
+        self.assertEqual(self.calls(), 0)
+
+    # gap 2: a seat or family hold is unknown, not fail
+    def test_d2_no_seat_record_is_unknown_not_fail(self):
+        self.env["TRUE_CHECK_SEATS"] = ""
+        rc, out, _ = self.run_eval(subject())
+        self.assertEqual((rc, self.calls()), (11, 0))
+        self.assertEqual((out["letters"]["E"]["verdict"], out["letters"]["P"]["verdict"]), ("unknown", "unknown"))
+        self.assertEqual((out["failed"], out["unknown"]), ([], ["E", "P"]))
+
+    def test_d2_builder_family_unverified_is_unknown_not_fail(self):
+        s = subject()
+        s.pop("builder")
+        rc, out, _ = self.run_eval(s)
+        self.assertEqual(rc, 11)
+        self.assertIn("builder family unverified", out["letters"]["E"]["evidence"])
+        self.assertEqual(out["letters"]["E"]["verdict"], "unknown")
+
+    # gap 4: ordinary local work has an action type
+    def test_d4_local_op_is_scored_and_needs_a_row(self):
+        rc, out, _ = self.run_eval(self.nodiff("local-op", name="media-daemon", undo="stop the daemon"))
+        self.assertEqual(out["verdicts"].split()[:3], ["T:pass", "R:pass", "U:pass"])
+        self.assertEqual((rc, out["allowed"]), (11, False))
+        self.assertNotIn("unknown action", out["allow_reason"])
+        rc, out, _ = self.run_eval(self.nodiff("local-op", name="pay-bills", undo="x"))
+        self.assertEqual(out["letters"]["U"]["verdict"], "fail")
+        rc, out, _ = self.run_eval(self.nodiff("local-op", name="a", undo="x", count=2))
+        self.assertEqual(out["letters"]["T"]["verdict"], "fail")
+
+    # gap 5: a diff option with no patch yet is unknown, not a missing-evidence fail
+    def test_d5_diff_type_without_a_patch_is_no_patch_yet(self):
+        s = subject(action="merge", repo="rymiwe/guild")
+        del s["diff"]
+        rc, out, _ = self.run_eval(s)
+        self.assertEqual((rc, out["failed"], self.calls()), (11, [], 0))
+        self.assertEqual({k: (v["verdict"], v["evidence"]) for k, v in out["letters"].items()},
+                         {k: ("unknown", "no patch yet") for k in "TRUEP"})
+        rc, out, _ = self.run_eval(subject(diff={"patch": "not a diff"}))
+        self.assertEqual(out["letters"]["T"]["verdict"], "fail", "a patch git rejects still fails")
+
+    # gap 6: route-internal counts handoffs, not files
+    def test_d6_route_internal_counts_handoffs(self):
+        rc, out, _ = self.run_eval(self.nodiff("route-internal", count=2,
+                                               files=["handoffs/x/audit.md", "handoffs/x/audit.diff"]))
+        self.assertEqual(out["letters"]["T"]["verdict"], "pass")
+        self.assertIn("1 handoff (2 files)", out["letters"]["T"]["evidence"])
+        rc, out, _ = self.run_eval(self.nodiff("route-internal", files=["handoffs/x/a.md", "handoffs/x/b.md"]))
+        self.assertEqual(out["letters"]["T"]["verdict"], "fail")
+        rc, out, _ = self.run_eval(self.nodiff("route-internal", count=48))
+        self.assertEqual(out["letters"]["T"]["evidence"], "object.count 48, limit 1")
+        rc, out, _ = self.run_eval(self.nodiff("route-internal", files=[]))
+        self.assertEqual(out["letters"]["T"]["verdict"], "fail")
+
+    def test_d6_same_stem_files_are_capped_per_handoff(self):
+        # Paul's audit: h/a.0 .. h/a.47 share a stem, so they must not pass T as one handoff.
+        packed = [f"h/a.{i}" for i in range(48)]
+        rc, out, _ = self.run_eval(self.nodiff("route-internal", files=packed))
+        self.assertEqual((rc, out["letters"]["T"]["verdict"]), (11, "fail"))
+        self.assertIn("48 files in one handoff", out["letters"]["T"]["evidence"])
+        self.assertIn("limit 3", out["letters"]["T"]["evidence"])
+        rc, out, _ = self.run_eval(self.nodiff(
+            "route-internal",
+            files=["handoffs/x/audit.md", "handoffs/x/audit.diff", "handoffs/x/audit.json"]))
+        self.assertEqual(out["letters"]["T"]["verdict"], "pass")
+        self.assertIn("1 handoff (3 files)", out["letters"]["T"]["evidence"])
 
 
 class Conditions(Base):
