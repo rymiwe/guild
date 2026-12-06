@@ -183,8 +183,9 @@ def default_cmd() -> str:
     return f'agy --model {DEFAULT_MODEL} --disable-slash-commands -p "$(cat)"'
 
 
-def ask_once(prompt: str, timeout: float) -> dict:
-    cmd = os.environ.get("POTETO_JUDGE_CMD")
+def ask_once(prompt: str, timeout: float, cmd: str | None = None) -> dict:
+    """cmd reads the prompt on stdin; with none, $POTETO_JUDGE_CMD, else the default agy seat."""
+    cmd = cmd or os.environ.get("POTETO_JUDGE_CMD")
     if not cmd:
         if not shutil.which("agy"):
             raise RuntimeError("agy not on PATH")
@@ -208,17 +209,17 @@ def ask_once(prompt: str, timeout: float) -> dict:
     return answer_of(raw)
 
 
-def ask(prompt: str, budget: float) -> dict:
+def ask(prompt: str, budget: float, cmd: str | None = None) -> dict:
     """One call, plus one retry for a transient error only, if the budget has room.
     Quota (429), timeouts, bad JSON, auth and unknown failures are not retried."""
     t0 = time.monotonic()
     try:
-        return ask_once(prompt, budget)
+        return ask_once(prompt, budget, cmd)
     except TransientError:
         left = budget - (time.monotonic() - t0)
         if left < MIN_RETRY_S:
             raise
-        return ask_once(prompt, left)
+        return ask_once(prompt, left, cmd)
 
 
 def clip(s: str, n: int) -> str:

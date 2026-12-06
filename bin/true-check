@@ -123,7 +123,12 @@ the seat list ($TRUE_CHECK_SEATS, a JSON list of {"family", "model"}); both
 must pass. Fewer than two eligible families holds: "builder family
 unverified". The judge's family is the seat record's. With no seat record
 (TRUE_CHECK_SEATS unset or unreadable) E and P hold before any call: "judge
-family unverified: no seat record". These seat and family holds are unknown,
+family unverified: no seat record". TRUE_CHECK_SEATS=route asks
+`seat-usage --route review --json` instead, at call time and from an empty
+dir (no repo, so no company seat): --builder-vendor is the builder's vendor
+(or the default family's), and a pick that is Opus or repeats a family is
+skipped by adding its vendor to --exclude-vendor. A route ask holds with
+seat-usage's reason. These seat and family holds are unknown,
 not fail: no judge looked. judge-ask's self-reported family is only
 logged; one that differs from the seat holds ("judge family mismatch"). A judge
 of the builder's family holds. An E pass must cite (answers.E.cites) one of
@@ -159,7 +164,7 @@ Result fields: status, failed, unknown, allowed, allow_reason, letters,
 verdicts ("T:pass R:pass ..."), jev_calls (judge calls; the old name is kept),
 judge_calls, reviewers, builder, jev, jev_shadow, subject_sha256.
 
-The judge is `judge-ask REQUEST.json` on PATH; REQUEST carries
+The judge is `judge-ask REQUEST.json` beside true-check; REQUEST carries
 exclude_family and seat. TRUE_CHECK_JUDGE names another command, for tests.
 Jev is `jev-ask REQUEST.json` on PATH, which reads its own key.
 TRUE_CHECK_JEV_ASK names another command, for tests.
@@ -176,6 +181,7 @@ import sys
 import tempfile
 import time
 
+HERE = os.path.dirname(os.path.realpath(__file__))
 MAX_FILES = 3   # changed files outside tests
 MAX_LINES = 80  # added + deleted lines outside tests
 MAX_FILES_PER_HANDOFF = 3  # files sharing a stem in object.files
@@ -569,8 +575,64 @@ def load_seats() -> list[dict] | None:
     return [s for s in seats if isinstance(s, dict) and family_of(s.get("family"))]
 
 
+# Seat families -> the vendor names `seat-usage --route review` takes.
+ROUTE_VENDORS = {"claude": "anthropic", "gpt": "openai", "gemini": "google", "grok": "xai"}
+
+
+def route_seat(avoid: str, skip: list[str]) -> tuple[dict | None, str]:
+    """One judge seat from `seat-usage --route review`, asked now, from an empty dir (no company seat)."""
+    argv = ["seat-usage", "--route", "review", "--builder-vendor", avoid, "--json"]
+    for v in skip:
+        argv += ["--exclude-vendor", v]
+    with tempfile.TemporaryDirectory() as empty:
+        try:
+            cp = subprocess.run(argv, cwd=empty, text=True, capture_output=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return None, f"seat-usage failed: {type(e).__name__}"
+    try:
+        route = json.loads(cp.stdout)[0]
+        why = str(route.get("reason") or "")[:160]
+    except (ValueError, LookupError, TypeError, AttributeError):
+        return None, f"seat-usage printed no route (exit {cp.returncode})"
+    try:
+        row = route["reviewers"][0] if route.get("mode") != "ask" else {}
+        seat = {"family": family_of(row["vendor"]), "vendor": row["vendor"], "seat": row["seat"],
+                "model": row["model"], "effort": row.get("effort"), "runner": row["runner"]}
+    except (LookupError, TypeError):
+        return None, f"seat-usage seated no judge: {why}"
+    if not seat["family"] or not isinstance(seat["runner"], list):
+        return None, f"seat-usage seated no judge: {why}"
+    return seat, f"seat-usage: {why}"
+
+
+def route_reviewers(builder: str | None) -> tuple[list[dict] | None, str]:
+    """Judge seats from seat-usage at call time ($TRUE_CHECK_SEATS=route), or None with the reason to hold."""
+    avoid = builder or family_of(os.environ.get("TRUE_CHECK_DEFAULT_FAMILY"))
+    if avoid not in ROUTE_VENDORS:
+        return None, (f"no seat-usage vendor for the builder family {builder}" if builder else
+                      "builder family unverified: no default family for a two-family fallback")
+    need, picked, skip, notes = (1 if builder else 2), [], [], []
+    for _ in range(len(ROUTE_VENDORS) + 1):  # each pass excludes one more vendor
+        if len(picked) == need:
+            break
+        seat, why = route_seat(ROUTE_VENDORS[avoid], skip)
+        if seat is None:
+            return None, ("" if builder else "builder family unverified: ") + why
+        skip.append(seat["vendor"])
+        if seat["family"] != avoid and not is_opus(seat) and all(s["family"] != seat["family"] for s in picked):
+            picked.append(seat)
+            notes.append(why)
+    if len(picked) < need:
+        return None, f"no judge seat outside {avoid}: excluded {', '.join(skip)}"
+    fams = ", ".join(s["family"] for s in picked)
+    head = f"one judge outside {builder}: {fams}" if builder else f"two-family fallback: {fams}"
+    return picked, f"{head} ({'; '.join(notes)})"
+
+
 def pick_reviewers(builder: str | None) -> tuple[list[dict] | None, str]:
     """Judge seats, or None with the reason to hold."""
+    if os.environ.get("TRUE_CHECK_SEATS") == "route":
+        return route_reviewers(builder)
     seats = load_seats()
     if builder is not None:
         if seats is None:
@@ -624,7 +686,8 @@ def run_json(cmd: str, req: dict, who: str) -> tuple[dict | None, str]:
     finally:
         os.unlink(path)
     if cp.returncode != 0:
-        return None, f"{who} exit {cp.returncode}"
+        tail = cp.stderr.strip().splitlines()[-1:]
+        return None, f"{who} exit {cp.returncode}" + (f": {tail[0][:160]}" if tail else "")
     try:
         raw = json.loads(cp.stdout)
     except json.JSONDecodeError:
@@ -633,9 +696,7 @@ def run_json(cmd: str, req: dict, who: str) -> tuple[dict | None, str]:
 
 
 def ask_judge(req: dict) -> tuple[dict | None, str]:
-    cmd = os.environ.get("TRUE_CHECK_JUDGE") or shutil.which("judge-ask")
-    if not cmd:
-        return None, "E/P judge unavailable: judge-ask is not on PATH"
+    cmd = os.environ.get("TRUE_CHECK_JUDGE") or os.path.join(HERE, "judge-ask")
     raw, err = run_json(cmd, req, "judge")
     return raw, (f"E/P judge unavailable: {err}" if raw is None else "")
 
@@ -687,7 +748,8 @@ def one_reviewer(subject: dict, nodiff: bool, builder: str | None, seat: dict) -
             return {k: letter("fail", why) for k in ("E", "P")}
         if raw is not None and builder is not None and fam == builder:
             return {k: letter("fail", f"judge same family as builder ({builder})") for k in ("E", "P")}
-        tag = f" [seat {fam}" + (f", reported {reported}]" if reported else ", no self-report]")
+        where = f" {seat['seat']}/{seat['model']}" if seat.get("seat") else ""
+        tag = f" [seat {fam}{where}" + (f", reported {reported}]" if reported else ", no self-report]")
         return {k: letter(v["verdict"], v["evidence"] + tag) for k, v in got.items()}
 
     got = call()

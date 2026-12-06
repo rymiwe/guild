@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""judge-ask: run true-check's E/P request on the seat it names. Prints one answer.
+
+usage: judge-ask REQUEST.json
+
+REQUEST is true-check's judge request: state, questions, principles, and seat,
+the seat record `seat-usage --route review` gave true-check
+({family, vendor, seat, model, effort, runner}). The runner argv names the CLI.
+Only these personal seats launch:
+  codex on chatgpt, agy on google, claude on claude.
+Any other seat (a company seat, Cursor, Grok) or a seat with no runner exits 3
+and calls no model, so true-check holds E and P unknown.
+
+Every launch has no tools and runs from an empty temp dir: codex in its
+read-only sandbox, ephemeral; agy as an agent with an empty tool list, in its
+sandbox; claude with --tools "". codex and claude read the prompt on stdin,
+agy as its -p value. The call and its one transient retry go through
+poteto-judge's ask(), with $JUDGE_ASK_TIMEOUT seconds (default 150, under
+true-check's 180).
+
+stdout: {"id", "seat", "model", "latency_s", "answers": {"E", "P"}}. It
+reports no family: true-check takes the family from the seat record. Exit 1
+when the call fails (quota, timeout, bad JSON, no answers), 3 when the seat
+cannot launch, 2 on usage.
+"""
+from __future__ import annotations
+
+import importlib.machinery
+import importlib.util
+import json
+import os
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+DEFAULT_TIMEOUT = 150.0
+EFFORTS = {"low", "medium", "high", "xhigh"}
+# runner name -> (the one seat it may draw on, the flags that keep it tool-less)
+LAUNCH = {
+    "codex": ("chatgpt", ["-s", "read-only", "--skip-git-repo-check", "--ephemeral"]),
+    "agy": ("google", ["--agent", "judge", "--disable-slash-commands", "--sandbox"]),
+    "claude": ("claude", ["--tools", "", "--permission-mode", "dontAsk", "--output-format", "text"]),
+}
+AGENT = """---
+name: judge
+description: TRUE judge. Answers from the user message alone. No tools.
+mainAgent: true
+excludeDefaultComponents: true
+tools: []
+---
+Everything you need is in the user message. You have no tools.
+Answer with one JSON object, in the format the user message asks for.
+"""
+ANSWER = ('{"answers": {"E": {"choice": "pass" | "fail" | "unknown", "confidence": <0 to 1>, '
+          '"cites": "<on pass: the one evidence item that shows the gain, copied exactly>"}, '
+          '"P": {"choice": "pass" | "fail" | "unknown", "confidence": <0 to 1>, '
+          '"principle": "<on fail: the broken principle, copied exactly from the list>"}}}')
+
+
+class Refused(Exception):
+    pass
+
+
+def launch(seat, budget: float) -> tuple[str, str]:
+    """The shell command for SEAT (prompt on stdin) and the runner name, or Refused."""
+    if not isinstance(seat, dict):
+        raise Refused("no seat in the request")
+    runner = seat.get("runner")
+    if not (isinstance(runner, list) and runner and all(isinstance(a, str) for a in runner)):
+        raise Refused(f"seat {seat.get('family')} names no runner")
+    name = runner[0]
+    if name not in LAUNCH or LAUNCH[name][0] != seat.get("seat"):
+        raise Refused(f"no launch for runner {name} on seat {seat.get('seat')}")
+    argv = runner + LAUNCH[name][1]
+    if name == "codex":
+        if seat.get("effort") in EFFORTS:
+            argv += ["-c", f"model_reasoning_effort={seat['effort']}"]
+        return shlex.join(argv + ["-"]), name
+    if name == "agy":
+        return shlex.join(argv + ["--print-timeout", f"{int(budget)}s"]) + ' -p "$(cat)"', name
+    return shlex.join(argv), name
+
+
+def prompt_of(req: dict) -> str:
+    return (f"{req.get('state')}\n"
+            "Principles (for P):\n" + "".join(f"- {p}\n" for p in req.get("principles") or [])
+            + "\nQuestions, with what each choice means:\n" + json.dumps(req.get("questions"), indent=1)
+            + "\n\nAnswer with one JSON object and nothing else, in this shape:\n" + ANSWER + "\n")
+
+
+def poteto_judge():
+    path = os.path.join(HERE, "poteto-judge")
+    loader = importlib.machinery.SourceFileLoader("poteto_judge", path)
+    spec = importlib.util.spec_from_loader("poteto_judge", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 1:
+        print(__doc__, file=sys.stderr)
+        return 2
+    try:
+        with open(argv[0]) as fh:
+            req = json.load(fh)
+    except (OSError, ValueError) as e:
+        print(f"judge-ask: unreadable request: {type(e).__name__}", file=sys.stderr)
+        return 2
+    seat = req.get("seat") if isinstance(req, dict) else None
+    budget = float(os.environ.get("JUDGE_ASK_TIMEOUT") or DEFAULT_TIMEOUT)
+    try:
+        cmd, name = launch(seat, budget)
+    except Refused as e:
+        print(f"judge-ask: {e}", file=sys.stderr)
+        return 3
+    pj = poteto_judge()
+    t0 = time.monotonic()
+    with tempfile.TemporaryDirectory() as empty:
+        if name == "agy":
+            os.makedirs(os.path.join(empty, ".agents", "agents"))
+            with open(os.path.join(empty, ".agents", "agents", "judge.md"), "w") as fh:
+                fh.write(AGENT)
+        try:
+            raw = pj.ask(prompt_of(req), budget, f"cd {shlex.quote(empty)} && {cmd}")
+        except subprocess.TimeoutExpired:
+            print(f"judge-ask: {name} timed out after {budget:.0f}s", file=sys.stderr)
+            return 1
+        except Exception as e:  # quota, transient twice, bad JSON, unknown failure
+            print(f"judge-ask: {name} {(str(e) or type(e).__name__)[:120]}", file=sys.stderr)
+            return 1
+    if not isinstance(raw.get("answers"), dict):
+        print(f"judge-ask: {name} gave no answers object", file=sys.stderr)
+        return 1
+    print(json.dumps({"id": f"judge-{uuid.uuid4().hex[:8]}", "seat": seat.get("seat"), "model": seat.get("model"),
+                      "latency_s": round(time.monotonic() - t0, 1), "answers": raw["answers"]}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
