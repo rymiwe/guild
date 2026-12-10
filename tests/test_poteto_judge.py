@@ -16,6 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 TOOL = os.path.join(ROOT, "bin", "poteto-judge")
 TRUE_CHECK = os.path.join(ROOT, "bin", "true-check")
+JUDGE_ASK = os.path.join(ROOT, "bin", "judge-ask")
 RUBRIC = os.path.join(ROOT, "docs", "rubric-v1.md")
 
 ROWS = [
@@ -289,6 +290,128 @@ class Seat(unittest.TestCase):
         self.assertEqual((row["bot"], row["stage"], row["decision_id"]), ("Ledger Leo", "poteto-shadow", "d1"))
         self.assertIn("poteto_model", row)
         self.assertIsInstance(row["poteto_latency_s"], float)
+
+
+FAKE_CLI = """#!/usr/bin/env python3
+# Stand-in for codex, agy, claude, cursor-agent and grok: logs what it was given, prints out.txt.
+import json, os, sys
+d = os.environ["FAKE_CLI_DIR"]
+agent = os.path.join(os.getcwd(), ".agents", "agents", "judge.md")
+rec = {"name": os.path.basename(sys.argv[0]), "argv": sys.argv[1:], "cwd": os.getcwd(),
+       "agent": open(agent).read() if os.path.exists(agent) else None, "stdin": sys.stdin.read()}
+with open(os.path.join(d, "calls.jsonl"), "a") as f:
+    f.write(json.dumps(rec) + "\\n")
+sys.stdout.write(open(os.path.join(d, "out.txt")).read())
+sys.exit(int(open(os.path.join(d, "rc")).read()))
+"""
+
+CODEX = {"family": "gpt", "vendor": "openai", "seat": "chatgpt", "model": "gpt-6.2-astra", "effort": "high",
+         "runner": ["codex", "exec", "-m", "gpt-6.2-astra"]}
+AGY = {"family": "gemini", "vendor": "google", "seat": "google", "model": "gemini-pro-orchestrator-argon",
+       "effort": "high", "runner": ["agy", "--model", "gemini-pro-orchestrator-argon"]}
+CLAUDE = {"family": "claude", "vendor": "anthropic", "seat": "claude", "model": "fable", "effort": "high",
+          "runner": ["claude", "-p", "--model", "fable"]}
+EP = {"E": {"choice": "pass", "confidence": 0.9, "cites": "tests/test_x.py"}, "P": {"choice": "pass", "confidence": 0.9}}
+
+
+class JudgeAsk(unittest.TestCase):
+    """bin/judge-ask runs true-check's E/P request on the seat it names, tool-less, from an empty dir."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        for name in ("codex", "agy", "claude", "cursor-agent", "grok"):
+            path = os.path.join(self.d, name)
+            with open(path, "w") as f:
+                f.write(FAKE_CLI)
+            os.chmod(path, 0o755)
+        self.out(json.dumps({"answers": EP}))
+        self.env = dict(os.environ, FAKE_CLI_DIR=self.d, PATH=self.d + ":" + os.environ["PATH"])
+
+    def out(self, text, rc=0):
+        with open(os.path.join(self.d, "out.txt"), "w") as f:
+            f.write(text)
+        with open(os.path.join(self.d, "rc"), "w") as f:
+            f.write(str(rc))
+
+    def calls(self):
+        path = os.path.join(self.d, "calls.jsonl")
+        if not os.path.exists(path):
+            return []
+        with open(path) as f:
+            return [json.loads(line) for line in f]
+
+    def ask(self, seat):
+        tc = load(TRUE_CHECK, "true_check_for_judge_ask")
+        subject = {"action": "local-build", "goal": "Drop a dead branch.", "evidence": ["tests/test_x.py"],
+                   "diff": {"patch": "diff --git a/bin/x b/bin/x\n"}}
+        path = os.path.join(self.d, "request.json")
+        with open(path, "w") as f:
+            json.dump(tc.judge_request(subject, False, "claude", seat), f)
+        return subprocess.run([sys.executable, JUDGE_ASK, path], capture_output=True, text=True,
+                              env=self.env, cwd=self.d)
+
+    def test_codex_seat_runs_read_only_with_the_prompt_on_stdin(self):
+        p = self.ask(CODEX)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        out = json.loads(p.stdout)
+        self.assertEqual((out["answers"], out["seat"], out["model"]), (EP, "chatgpt", "gpt-6.2-astra"))
+        self.assertNotIn("family", out, "the seat record names the family, not the judge")
+        (c,) = self.calls()
+        self.assertEqual((c["name"], c["argv"][:3], c["argv"][-1]), ("codex", ["exec", "-m", "gpt-6.2-astra"], "-"))
+        for flag in (["-s", "read-only"], ["-c", "model_reasoning_effort=high"]):
+            i = c["argv"].index(flag[0])
+            self.assertEqual(c["argv"][i:i + 2], flag)
+        self.assertIn("--ephemeral", c["argv"])
+        self.assertNotEqual(os.path.realpath(c["cwd"]), os.path.realpath(self.d))
+        self.assertIn("<<<BEGIN CHANGE>>>", c["stdin"])
+        self.assertIn('"answers"', c["stdin"])
+
+    def test_agy_seat_runs_an_agent_with_no_tools(self):
+        p = self.ask(AGY)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        (c,) = self.calls()
+        self.assertEqual(c["argv"][:2], ["--model", "gemini-pro-orchestrator-argon"])
+        self.assertEqual(c["argv"][c["argv"].index("--agent") + 1], "judge")
+        self.assertIn("--sandbox", c["argv"])
+        self.assertIn("tools: []", c["agent"])
+        self.assertIn("<<<BEGIN CHANGE>>>", c["argv"][c["argv"].index("-p") + 1])
+
+    def test_claude_seat_runs_with_no_tools(self):
+        p = self.ask(CLAUDE)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        (c,) = self.calls()
+        self.assertEqual(c["argv"][:3], ["-p", "--model", "fable"])
+        i = c["argv"].index("--tools")
+        self.assertEqual(c["argv"][i + 1], "")
+        self.assertEqual(c["argv"][c["argv"].index("--permission-mode") + 1], "dontAsk")
+        self.assertIn("<<<BEGIN CHANGE>>>", c["stdin"])
+
+    def test_other_seats_launch_nothing(self):
+        for seat in ({"family": "claude", "vendor": "anthropic", "seat": "cursor", "model": "fable",
+                      "runner": ["cursor-agent", "--model", "fable"]},
+                     {"family": "grok", "vendor": "xai", "seat": "grok", "model": "grok-native",
+                      "runner": ["grok", "--model", "grok-native"]},
+                     dict(CODEX, seat="chatgpt-work"), dict(AGY, seat="google-work"),
+                     dict(CODEX, vendor="google"), dict(AGY, model="claude-opus-5-5-high"),
+                     dict(AGY, runner=["agy", "--model", "claude-opus-5-5-high"]),
+                     dict(CODEX, runner=["/tmp/codex", "exec", "-m", "gpt-6.2-astra"]),
+                     {"family": "gpt", "model": "g"}, None):
+            p = self.ask(seat)
+            self.assertEqual(p.returncode, 3, seat)
+            self.assertTrue(p.stderr.startswith("judge-ask: "), p.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_quota_error_is_one_call(self):
+        self.out("RESOURCE_EXHAUSTED (code 429)", rc=1)
+        p = self.ask(CODEX)
+        self.assertEqual((p.returncode, len(self.calls())), (1, 1))
+        self.assertIn("judge exit 1", p.stderr)
+
+    def test_an_answer_without_answers_fails(self):
+        self.out('{"ok": true}')
+        p = self.ask(CODEX)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("no answers", p.stderr)
 
 
 if __name__ == "__main__":
