@@ -285,7 +285,7 @@ def fallback_seat(tc) -> tuple[dict | None, str, str]:
     room = [c for c in fable if c in FABLE_NO_ROOM or c.startswith("failed_recently:")]
     if room:
         return None, "", f"fable has no room ({room[0]})"
-    if any(stale_code(c) for c in fable + others) and all(stale_code(c) for c in others):
+    if relevant and all(stale_code(c) for c in fable + others):
         return FIXED_SEAT, "fixed-stale", ""
     return None, "", "seat-usage seated no fallback: " + (", ".join(sorted(set(others + fable))) or "no skips")
 

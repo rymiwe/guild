@@ -536,6 +536,17 @@ class QuotaFallback(unittest.TestCase):
         self.assertIn("poteto_fallback_reason", row)
         self.assertEqual(self.calls("claude"), [])
 
+    def test_p2c_non_stale_fable_skip_blocks_the_fixed_seat(self):
+        skips = [{"family": "astra", "seat": "chatgpt", "vendor": "openai", "model": "gpt-6.3-astra",
+                  "reason": "Codex reading 40m old", "code": "stale"},
+                 {"family": "fable", "seat": "claude", "vendor": "anthropic", "model": "fable",
+                  "reason": "fable disabled", "code": "disabled"}]
+        self.set("seat-usage", out=route([], skips))
+        row = self.card()["row"]
+        self.assertEqual(row["poteto_lean"], "unavailable")
+        self.assertIn("poteto_fallback_reason", row)
+        self.assertEqual(self.calls("claude"), [])
+
     def test_p3_fallback_failure_keeps_the_primary_reason(self):
         self.set("seat-usage", out=route([FABLE_ROW]))
         for out, rc in ((QUOTA_ERR, 1), ("not json", 0)):
