@@ -298,7 +298,7 @@ def ask_fallback(prompt: str, tc, fb: dict) -> dict:
     fb.update(model=seat["model"], pick=pick)
     cmd, _ = load_tool(JUDGE_ASK, "judge_ask").launch(seat, FALLBACK_TIMEOUT, tc)
     with tempfile.TemporaryDirectory() as empty:
-        return ask(prompt, FALLBACK_TIMEOUT, f"cd {shlex.quote(empty)} && {cmd}")
+        return ask_once(prompt, FALLBACK_TIMEOUT, f"cd {shlex.quote(empty)} && {cmd}")
 
 
 def clip(s: str, n: int) -> str:

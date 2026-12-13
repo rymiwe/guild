@@ -550,6 +550,17 @@ class QuotaFallback(unittest.TestCase):
                 self.assertTrue(res["line"].startswith("🥔 Poteto: unavailable"))
                 self.assertEqual((len(self.calls("agy")), len(self.calls("claude"))), (1, 1))
 
+    def test_p3b_transient_fallback_failure_is_not_retried(self):
+        self.set("seat-usage", out=route([FABLE_ROW]))
+        self.set("claude", out='error: {"status":"UNAVAILABLE","error_code":503}', rc=1)
+        res = self.card()
+        row = res["row"]
+        self.assertEqual(row["poteto_lean"], "unavailable")
+        self.assertIn("RESOURCE_EXHAUSTED", row["poteto_reason"])
+        self.assertEqual(row["poteto_fallback_reason"], "fable: judge exit 1 UNAVAILABLE")
+        self.assertTrue(res["line"].startswith("🥔 Poteto: unavailable"))
+        self.assertEqual((len(self.calls("agy")), len(self.calls("claude"))), (1, 1))
+
     def test_p4_cursor_grok_or_opus_route_seat_is_never_called(self):
         hard = [{"family": "astra", "seat": "chatgpt", "vendor": "openai", "model": "gpt-6.3-astra",
                  "reason": "codex capped", "code": "capped"}]
