@@ -26,10 +26,13 @@ before any judge call ("no seat record") and no model is called. Cells:
 One "↳" line follows when a T, R or U cell is not a pass or an action is
 unknown: "<L> <letter>: <true-check evidence, 60 chars max>".
 
-Prints one JSON object {"line", "options"}; "line" is the card text (one or
-two lines). Exit 0 on success; 1 when DECISION_ID has no logged options, the
-log is unreadable, or true-check fails (its exit is neither 0 nor 11, or it
-prints no result); 2 on usage. The caller (decision-options) shows
+Prints one JSON object {"line", "signal", "options"}; "line" is the card text
+(one or two lines). "signal" is false when every cell is "? no patch yet",
+"? no action type" or "no action", so the caller can leave the line off the
+card; true when any cell carries a letter, a lock or an allowed mark. Exit 0
+on success; 1 when DECISION_ID has no logged options, the log is unreadable,
+or true-check fails (its exit is neither 0 nor 11, or it prints no result); 2
+on usage. The caller (decision-options) shows
 "🤖 TRUE · unavailable (<reason>)" on any non-zero exit and never blocks a card.
 
 Env: HITL_SCORECARD_LOG | SCORECARD_FILE (log); GUILD_GATE_LEDGER passes
@@ -138,6 +141,18 @@ def option_cell(key: str, label: str, block) -> tuple[str, list[str], dict]:
     return cell, reasons, info
 
 
+def has_signal(info: dict) -> bool:
+    """Whether option_cell drew a real result for INFO: letters, a lock, or an allowed mark."""
+    if info.get("action") in (None, NO_ACTION):
+        return False
+    reason = info["allow_reason"]
+    if reason.startswith("never gated:"):
+        return True
+    if reason.startswith("unknown action"):
+        return False
+    return not all(info["reasons"].get(k) == NO_PATCH for k in "TRUEP")
+
+
 def true_options(did: str) -> dict | None:
     merged = merged_rows(did, log_path())
     opts = merged.get("options")
@@ -153,7 +168,7 @@ def true_options(did: str) -> dict | None:
     line = "🤖 TRUE · " + " · ".join(cells)
     if reasons:
         line += "\n↳ " + " · ".join(reasons)
-    return {"line": line, "options": out}
+    return {"line": line, "signal": any(has_signal(i) for i in out.values()), "options": out}
 
 
 def main(argv: list[str]) -> int:
