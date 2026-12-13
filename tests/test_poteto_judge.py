@@ -566,6 +566,29 @@ class QuotaFallback(unittest.TestCase):
         (c,) = self.calls("claude")
         self.assertEqual(c["argv"][:3], ["-p", "--model", "fable"])
 
+    def test_p2f_stale_unsupported_seat_skip_alone_never_seats_the_fixed_seat(self):
+        skips = [{"seat": "chatgpt-work", "vendor": "openai", "family": "astra", "model": "gpt-6.3-astra",
+                  "code": "stale"}]
+        self.set("seat-usage", out=route([], skips))
+        row = self.card()["row"]
+        self.assertEqual(row["poteto_lean"], "unavailable")
+        self.assertIn("poteto_fallback_reason", row)
+        self.assertEqual(self.calls("claude"), [])
+
+    def test_p2g_capped_unsupported_seat_skip_never_blocks_the_fixed_seat(self):
+        skips = [{"seat": "chatgpt-work", "vendor": "openai", "family": "astra", "model": "gpt-6.3-astra",
+                  "code": "capped"},
+                 {"family": "astra", "seat": "chatgpt", "vendor": "openai", "model": "gpt-6.3-astra",
+                  "reason": "Codex reading 40m old", "code": "stale"},
+                 {"family": "fable", "seat": "claude", "vendor": "anthropic", "model": "fable",
+                  "reason": "Claude reading 40m old", "code": "stale"}]
+        self.set("seat-usage", out=route([], skips))
+        row = self.card()["row"]
+        self.assertEqual((row["poteto_lean"], row["poteto_model"]), ("B", "fable"))
+        self.assertEqual(row["poteto_fallback_pick"], "fixed-stale")
+        (c,) = self.calls("claude")
+        self.assertEqual(c["argv"][:3], ["-p", "--model", "fable"])
+
     def test_p1b_plain_http_429_falls_back_with_a_quota_reason(self):
         self.set("agy", out="HTTP 429 Too Many Requests", rc=1)
         self.set("seat-usage", out=route([FABLE_ROW]))

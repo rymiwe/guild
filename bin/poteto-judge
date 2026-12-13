@@ -49,7 +49,7 @@ same blind prompt and the same checks, in its own 20 s budget. The seat is
 `seat-usage --route review --builder-vendor google --json`'s reviewer, asked
 from an empty dir, when judge-ask can launch it, its vendor is not google, xai
 or cursor, and it is not Opus (pick "route"). When the route seats nobody and
-every skip of a seat it could use (not google, xai, cursor or Opus) is a stale
+every skip of a seat judge-ask can launch (not google or Opus) is a stale
 or unknown reading, the seat is
 `claude -p --model fable` (pick "fixed-stale"), unless Fable itself was skipped
 for room (capped, near cap, ended, no credits, failed recently). Otherwise the
@@ -256,6 +256,14 @@ def stale_code(code: str) -> bool:
     return code in ("stale", "unknown") or code.startswith("read_state:")
 
 
+def judge_seat_skip(s: dict, tc) -> bool:
+    """judge-ask could launch skip S's seat. Skip records carry no runner, and each JUDGE_SEATS
+    seat has one runner, so S matches on seat, vendor and model prefix."""
+    model = str(s.get("model") or "")
+    return any(seat == s.get("seat") and vendor == s.get("vendor") and model.startswith(prefix)
+               for (_, seat), (vendor, prefix) in tc.JUDGE_SEATS.items())
+
+
 def fallback_seat(tc) -> tuple[dict | None, str, str]:
     """(seat, pick, why): the one seat a quota fallback may call, or None and why not."""
     with tempfile.TemporaryDirectory() as empty:
@@ -281,7 +289,7 @@ def fallback_seat(tc) -> tuple[dict | None, str, str]:
             return seat, "route", ""
         return None, "", f"route seat {seat['seat']}/{seat['model']} is not a fallback seat"
     relevant = [s for s in skipped
-                if s.get("vendor") not in NO_FALLBACK_VENDORS and s.get("seat") != "cursor" and not tc.is_opus(s)]
+                if judge_seat_skip(s, tc) and s.get("vendor") not in NO_FALLBACK_VENDORS and not tc.is_opus(s)]
     fable = [str(s.get("code") or "") for s in relevant if "fable" in (s.get("family"), s.get("model"))]
     others = [str(s.get("code") or "") for s in relevant if "fable" not in (s.get("family"), s.get("model"))]
     room = [c for c in fable if c in FABLE_NO_ROOM or c.startswith("failed_recently:")]
