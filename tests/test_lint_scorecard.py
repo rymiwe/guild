@@ -416,6 +416,18 @@ class PotetoShadowTests(Base):
         r = self.lint_rows(poteto_row(), unavailable, no_lean)
         self.assertEqual(r.returncode, 0, r.stdout)
 
+    def test_fallback_rows_pass(self):
+        answered = poteto_row(poteto_model="fable", poteto_fallback_from="gemini-4-neon-low",
+                              poteto_primary_reason="judge exit 3 RESOURCE_EXHAUSTED",
+                              poteto_fallback_pick="route")
+        failed = poteto_row(poteto_lean="unavailable", poteto_reason="judge exit 3 RESOURCE_EXHAUSTED",
+                            poteto_fallback_reason="fable: no JSON in judge answer",
+                            poteto_principle=DROP, poteto_why=DROP, poteto_conf=DROP,
+                            auto_state="unavailable", auto_reason="judge exit 3 RESOURCE_EXHAUSTED",
+                            auto_kind=DROP, auto_rule=DROP, auto_why=DROP)
+        r = self.lint_rows(answered, failed)
+        self.assertEqual(r.returncode, 0, r.stdout)
+
     def test_old_automatable_vocabulary_is_not_an_auto_state(self):
         r = self.lint_rows(poteto_row(auto_state="partial"))
         self.assertEqual(r.returncode, 1, r.stdout)

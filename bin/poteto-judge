@@ -37,12 +37,27 @@ keyword backstop: send, post, pay, delete, close, booking, account, permission,
 share, ...) is "unavailable (never-gated action)". It never creates a gate.
 
 Seat: Gemini gemini-4-neon-low through agy (another family from the bots and
-from Jev, not Opus). No fallback seat: if agy fails, the lean is unavailable.
-Never metered Cursor. Budget $POTETO_JUDGE_TIMEOUT seconds (default 20) for the
-call and at most one retry inside it, for transient errors only (5xx,
-UNAVAILABLE, DEADLINE_EXCEEDED, connection). A quota error (429 /
+from Jev, not Opus). Never metered Cursor. Budget $POTETO_JUDGE_TIMEOUT seconds
+(default 20) for the call and at most one retry inside it, for transient errors
+only (5xx, UNAVAILABLE, DEADLINE_EXCEEDED, connection). A quota error (429 /
 RESOURCE_EXHAUSTED), a timeout, bad JSON, auth or an unknown failure is never
 retried.
+
+Fallback, on an agy quota error only (never on timeout, bad JSON, auth, a
+missing agy, or with $POTETO_JUDGE_CMD set): one call to one other seat, with the
+same blind prompt and the same checks, in its own 20 s budget. The seat is
+`seat-usage --route review --builder-vendor google --json`'s reviewer, asked
+from an empty dir, when judge-ask can launch it, its vendor is not google, xai
+or cursor, and it is not Opus (pick "route"). When the route seats nobody and
+every skip of a seat judge-ask can launch (not google or Opus) is a stale
+or unknown reading, the seat is
+`claude -p --model fable` (pick "fixed-stale"), unless Fable itself was skipped
+for room (capped, near cap, ended, no credits, failed recently). Otherwise the
+lean stays unavailable. judge-ask's launch() runs the seat tool-less from an
+empty dir. The row adds poteto_model (the fallback model),
+poteto_fallback_from, poteto_primary_reason and poteto_fallback_pick; when the
+fallback fails too, poteto_reason stays the quota reason and
+poteto_fallback_reason says why.
 
 Env: HITL_SCORECARD_LOG | SCORECARD_FILE (log), POTETO_RUBRIC, POTETO_JUDGE_TIMEOUT,
 POTETO_JUDGE_CMD (tests: a command reading the prompt on stdin).
@@ -56,19 +71,29 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 ROOT = os.path.dirname(HERE)
 TRUE_CHECK = os.path.join(HERE, "true-check")
+JUDGE_ASK = os.path.join(HERE, "judge-ask")
 DEFAULT_LOG = os.path.expanduser("~/agent-data/fleet/experiments/hitl-scorecard/log.jsonl")
 DEFAULT_MODEL = "gemini-4-neon-low"
 DEFAULT_TIMEOUT = 20.0
 MIN_RETRY_S = 2.0
+FALLBACK_TIMEOUT = 20.0
+ROUTE_TIMEOUT = 10.0
+ROUTE_ARGV = ["seat-usage", "--route", "review", "--builder-vendor", "google", "--json"]
+NO_FALLBACK_VENDORS = {"google", "xai", "cursor"}
+FIXED_SEAT = {"family": "fable", "vendor": "anthropic", "seat": "claude", "model": "fable",
+              "runner": ["claude", "-p", "--model", "fable"]}
+FABLE_NO_ROOM = {"capped", "near_cap", "ended", "no_credits"}
 CARD_RULE_MAX = 60
 POST_CARD = {"card-built", "resolution", "resolved", "decided", "ryan", "auto-proceed"}
 PACKET_KEYS = ("bot", "options", "notes", "gate_candidate")
@@ -79,12 +104,16 @@ BACKSTOP = re.compile(r"\b(send|sends|email|e-mail|text|sms|dm|post|reply|buy|pu
 SLUG_ALIASES = {"Sequence Work into Verifiable Units": "principle-sequence-verifiable-units"}
 
 
-def true_check():
-    loader = importlib.machinery.SourceFileLoader("true_check", TRUE_CHECK)
-    spec = importlib.util.spec_from_loader("true_check", loader)
+def load_tool(path: str, name: str):
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    spec = importlib.util.spec_from_loader(name, loader)
     mod = importlib.util.module_from_spec(spec)
     loader.exec_module(mod)
     return mod
+
+
+def true_check():
+    return load_tool(TRUE_CHECK, "true_check")
 
 
 def never_gated_re(tc=None) -> re.Pattern:
@@ -176,7 +205,8 @@ class QuotaError(RuntimeError):
     """The seat's quota is out (429 / RESOURCE_EXHAUSTED): a retry cannot succeed."""
 
 
-QUOTA = re.compile(r"RESOURCE_EXHAUSTED|\bcode 429\b|\"error_code\":\s*429\b|quota reached", re.I)
+QUOTA = re.compile(r"RESOURCE_EXHAUSTED|\bcode 429\b|\"error_code\":\s*429\b|quota reached|"
+                   r"\bHTTP(/[\d.]+)? 429\b|\b429 Too Many Requests\b", re.I)
 
 
 def default_cmd() -> str:
@@ -196,7 +226,7 @@ def ask_once(prompt: str, timeout: float, cmd: str | None = None) -> dict:
         err = re.search(r'"status":"([A-Z_]+)"', out)
         why = f"judge exit {p.returncode}" + (f" {err.group(1)}" if err else "")
         if QUOTA.search(out):
-            raise QuotaError(why)
+            raise QuotaError(why if err else f"{why} quota")
         if TRANSIENT.search(out):
             raise TransientError(why)
         raise RuntimeError(why)
@@ -220,6 +250,65 @@ def ask(prompt: str, budget: float, cmd: str | None = None) -> dict:
         if left < MIN_RETRY_S:
             raise
         return ask_once(prompt, left, cmd)
+
+
+def stale_code(code: str) -> bool:
+    return code in ("stale", "unknown") or code.startswith("read_state:")
+
+
+def judge_seat_skip(s: dict, tc) -> bool:
+    """judge-ask could launch skip S's seat. Skip records carry no runner, and each JUDGE_SEATS
+    seat has one runner, so S matches on seat, vendor and model prefix."""
+    model = str(s.get("model") or "")
+    return any(seat == s.get("seat") and vendor == s.get("vendor") and model.startswith(prefix)
+               for (_, seat), (vendor, prefix) in tc.JUDGE_SEATS.items())
+
+
+def fallback_seat(tc) -> tuple[dict | None, str, str]:
+    """(seat, pick, why): the one seat a quota fallback may call, or None and why not."""
+    with tempfile.TemporaryDirectory() as empty:
+        try:
+            cp = subprocess.run(ROUTE_ARGV, cwd=empty, text=True, capture_output=True, timeout=ROUTE_TIMEOUT,
+                                stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return None, "", f"seat-usage failed: {type(e).__name__}"
+    if cp.returncode != 0:
+        return None, "", f"seat-usage exit {cp.returncode}"
+    try:
+        route = json.loads(cp.stdout)[0]
+        reviewers = (route.get("reviewers") or []) if route.get("mode") != "ask" else []
+        skipped = [s for s in route.get("skipped") or [] if isinstance(s, dict)]
+    except (ValueError, LookupError, TypeError, AttributeError):
+        return None, "", "seat-usage printed no route"
+    if reviewers:
+        row = reviewers[0] if isinstance(reviewers[0], dict) else {}
+        seat = {"family": row.get("family"), "vendor": row.get("vendor"), "seat": row.get("seat"),
+                "model": tc.runner_model(row.get("runner")), "effort": row.get("effort"),
+                "runner": row.get("runner")}
+        if (tc.launchable(seat) and seat["vendor"] not in NO_FALLBACK_VENDORS and not tc.is_opus(seat)):
+            return seat, "route", ""
+        return None, "", f"route seat {seat['seat']}/{seat['model']} is not a fallback seat"
+    relevant = [s for s in skipped
+                if judge_seat_skip(s, tc) and s.get("vendor") not in NO_FALLBACK_VENDORS and not tc.is_opus(s)]
+    fable = [str(s.get("code") or "") for s in relevant if "fable" in (s.get("family"), s.get("model"))]
+    others = [str(s.get("code") or "") for s in relevant if "fable" not in (s.get("family"), s.get("model"))]
+    room = [c for c in fable if c in FABLE_NO_ROOM or c.startswith("failed_recently:")]
+    if room:
+        return None, "", f"fable has no room ({room[0]})"
+    if relevant and all(stale_code(c) for c in fable + others):
+        return FIXED_SEAT, "fixed-stale", ""
+    return None, "", "seat-usage seated no fallback: " + (", ".join(sorted(set(others + fable))) or "no skips")
+
+
+def ask_fallback(prompt: str, tc, fb: dict) -> dict:
+    """One call to the fallback seat, tool-less from an empty dir. Records the model and pick in FB."""
+    seat, pick, why = fallback_seat(tc)
+    if seat is None:
+        raise RuntimeError(f"no fallback seat: {why}")
+    fb.update(model=seat["model"], pick=pick)
+    cmd, _ = load_tool(JUDGE_ASK, "judge_ask").launch(seat, FALLBACK_TIMEOUT, tc)
+    with tempfile.TemporaryDirectory() as empty:
+        return ask_once(prompt, FALLBACK_TIMEOUT, f"cd {shlex.quote(empty)} && {cmd}")
 
 
 def clip(s: str, n: int) -> str:
@@ -258,9 +347,17 @@ def judge_card(did: str) -> dict | None:
            "decision_id": did, "stage": "poteto-shadow", "poteto_rubric": version,
            "poteto_model": "custom" if custom else DEFAULT_MODEL}
     text_line, cand = "🤖 Automate: unavailable (no answer)", None
+    fb = {}  # set once agy hit its quota and the fallback seat runs
     t0 = time.monotonic()
+    prompt = prompt_for(packet, text)
     try:
-        a = ask(prompt_for(packet, text), float(os.environ.get("POTETO_JUDGE_TIMEOUT") or DEFAULT_TIMEOUT))
+        try:
+            a = ask(prompt, float(os.environ.get("POTETO_JUDGE_TIMEOUT") or DEFAULT_TIMEOUT))
+        except QuotaError as e:
+            if custom:
+                raise
+            fb["primary"] = str(e)[:80]
+            a = ask_fallback(prompt, tc, fb)
         af, text_line, cand = automate(a, packet, did, gated)
         row.update(af)
         lean, principle = a.get("lean"), a.get("principle")
@@ -276,12 +373,21 @@ def judge_card(did: str) -> dict | None:
             row.update(poteto_lean=lean, poteto_principle=principle, poteto_why=str(a.get("why") or "")[:120],
                        poteto_conf=conf if isinstance(conf, (int, float)) and not isinstance(conf, bool) else None)
             line = f"🥔 Poteto: {lean} · {principle}"
+        if fb:
+            row.update(poteto_model=fb["model"], poteto_fallback_from=DEFAULT_MODEL,
+                       poteto_primary_reason=fb["primary"], poteto_fallback_pick=fb["pick"])
     except subprocess.TimeoutExpired:
-        row.update(poteto_lean="unavailable", poteto_reason="timeout", auto_state="unavailable",
-                   auto_reason="timeout")
-        line, text_line, cand = "🥔 Poteto: unavailable (timeout)", "🤖 Automate: unavailable (timeout)", None
+        if fb:
+            row.update(poteto_fallback_reason=f"{fb.get('model')}: timeout")
+        reason = fb.get("primary") or "timeout"
+        row.update(poteto_lean="unavailable", poteto_reason=reason, auto_state="unavailable",
+                   auto_reason=reason)
+        line, text_line, cand = f"🥔 Poteto: unavailable ({reason})", f"🤖 Automate: unavailable ({reason})", None
     except Exception as e:  # never block a card
         reason = (str(e) or type(e).__name__)[:80]
+        if fb:
+            row.update(poteto_fallback_reason=f"{fb['model']}: {reason}" if fb.get("model") else reason)
+            reason = fb["primary"]
         row.update(poteto_lean="unavailable", poteto_reason=reason)
         if "auto_state" not in row:
             row.update(auto_state="unavailable", auto_reason=reason)
