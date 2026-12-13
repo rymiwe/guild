@@ -547,6 +547,43 @@ class QuotaFallback(unittest.TestCase):
         self.assertIn("poteto_fallback_reason", row)
         self.assertEqual(self.calls("claude"), [])
 
+    def test_p2d_stale_cursor_fable_skip_alone_never_seats_the_fixed_seat(self):
+        skips = [{"seat": "cursor", "vendor": "anthropic", "family": "fable", "model": "fable", "code": "stale"}]
+        self.set("seat-usage", out=route([], skips))
+        row = self.card()["row"]
+        self.assertEqual(row["poteto_lean"], "unavailable")
+        self.assertIn("poteto_fallback_reason", row)
+        self.assertEqual(self.calls("claude"), [])
+
+    def test_p2e_capped_cursor_fable_skip_never_blocks_the_fixed_seat(self):
+        skips = [{"seat": "cursor", "vendor": "anthropic", "family": "fable", "model": "fable", "code": "capped"},
+                 {"family": "astra", "seat": "chatgpt", "vendor": "openai", "model": "gpt-6.3-astra",
+                  "reason": "Codex reading 40m old", "code": "stale"}]
+        self.set("seat-usage", out=route([], skips))
+        row = self.card()["row"]
+        self.assertEqual((row["poteto_lean"], row["poteto_model"]), ("B", "fable"))
+        self.assertEqual(row["poteto_fallback_pick"], "fixed-stale")
+        (c,) = self.calls("claude")
+        self.assertEqual(c["argv"][:3], ["-p", "--model", "fable"])
+
+    def test_p1b_plain_http_429_falls_back_with_a_quota_reason(self):
+        self.set("agy", out="HTTP 429 Too Many Requests", rc=1)
+        self.set("seat-usage", out=route([FABLE_ROW]))
+        row = self.card()["row"]
+        self.assertEqual((row["poteto_lean"], row["poteto_model"]), ("B", "fable"))
+        self.assertIn("quota", row["poteto_primary_reason"])
+        self.assertEqual((len(self.calls("agy")), len(self.calls("claude"))), (1, 1))
+
+    def test_p3c_plain_http_429_fallback_failure_keeps_a_quota_reason(self):
+        self.set("agy", out="HTTP 429 Too Many Requests", rc=1)
+        self.set("seat-usage", out=route([FABLE_ROW]))
+        self.set("claude", out="not json", rc=0)
+        row = self.card()["row"]
+        self.assertEqual(row["poteto_lean"], "unavailable")
+        self.assertIn("quota", row["poteto_reason"])
+        self.assertTrue(row.get("poteto_fallback_reason"), row)
+        self.assertEqual((len(self.calls("agy")), len(self.calls("claude"))), (1, 1))
+
     def test_p3_fallback_failure_keeps_the_primary_reason(self):
         self.set("seat-usage", out=route([FABLE_ROW]))
         for out, rc in ((QUOTA_ERR, 1), ("not json", 0)):

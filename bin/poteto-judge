@@ -205,7 +205,8 @@ class QuotaError(RuntimeError):
     """The seat's quota is out (429 / RESOURCE_EXHAUSTED): a retry cannot succeed."""
 
 
-QUOTA = re.compile(r"RESOURCE_EXHAUSTED|\bcode 429\b|\"error_code\":\s*429\b|quota reached", re.I)
+QUOTA = re.compile(r"RESOURCE_EXHAUSTED|\bcode 429\b|\"error_code\":\s*429\b|quota reached|"
+                   r"\bHTTP(/[\d.]+)? 429\b|\b429 Too Many Requests\b", re.I)
 
 
 def default_cmd() -> str:
@@ -225,7 +226,7 @@ def ask_once(prompt: str, timeout: float, cmd: str | None = None) -> dict:
         err = re.search(r'"status":"([A-Z_]+)"', out)
         why = f"judge exit {p.returncode}" + (f" {err.group(1)}" if err else "")
         if QUOTA.search(out):
-            raise QuotaError(why)
+            raise QuotaError(why if err else f"{why} quota")
         if TRANSIENT.search(out):
             raise TransientError(why)
         raise RuntimeError(why)
@@ -279,7 +280,8 @@ def fallback_seat(tc) -> tuple[dict | None, str, str]:
         if (tc.launchable(seat) and seat["vendor"] not in NO_FALLBACK_VENDORS and not tc.is_opus(seat)):
             return seat, "route", ""
         return None, "", f"route seat {seat['seat']}/{seat['model']} is not a fallback seat"
-    relevant = [s for s in skipped if s.get("vendor") not in NO_FALLBACK_VENDORS and not tc.is_opus(s)]
+    relevant = [s for s in skipped
+                if s.get("vendor") not in NO_FALLBACK_VENDORS and s.get("seat") != "cursor" and not tc.is_opus(s)]
     fable = [str(s.get("code") or "") for s in relevant if "fable" in (s.get("family"), s.get("model"))]
     others = [str(s.get("code") or "") for s in relevant if "fable" not in (s.get("family"), s.get("model"))]
     room = [c for c in fable if c in FABLE_NO_ROOM or c.startswith("failed_recently:")]
