@@ -414,5 +414,195 @@ class JudgeAsk(unittest.TestCase):
         self.assertIn("no answers", p.stderr)
 
 
+FALLBACK_CLI = """#!/usr/bin/env python3
+# Stand-in for agy, claude, codex, cursor-agent, grok and seat-usage: logs the call, then
+# prints out-<name>.txt after sleep-<name> seconds and exits rc-<name> (0 when absent).
+import json, os, sys, time
+d = os.environ["FAKE_CLI_DIR"]
+name = os.path.basename(sys.argv[0])
+def read(k, default):
+    p = os.path.join(d, k + "-" + name)
+    return open(p).read() if os.path.exists(p) else default
+rec = {"name": name, "argv": sys.argv[1:], "cwd": os.getcwd(), "stdin": sys.stdin.read()}
+with open(os.path.join(d, "calls.jsonl"), "a") as f:
+    f.write(json.dumps(rec) + "\\n")
+time.sleep(float(read("sleep", "0")))
+sys.stdout.write(read("out", ""))
+sys.exit(int(read("rc", "0")))
+"""
+
+QUOTA_ERR = ('error: Individual quota reached. Resets in 2h40m49s.\nAGY_ERROR: {"short_error":'
+             '"RESOURCE_EXHAUSTED (code 429): Individual quota reached.","status":"RESOURCE_EXHAUSTED",'
+             '"error_code":429,"code_kind":"http","retryable":true}')
+FABLE_ROW = {"role": "voter", "seat": "claude", "family": "fable", "vendor": "anthropic", "model": "fable",
+             "effort": "high", "runner": ["claude", "-p", "--model", "fable"]}
+GOOGLE_SKIPS = [{"family": "neon", "seat": "google", "vendor": "google", "model": "gemini-4-neon-high",
+                 "reason": "shares builder vendor google", "code": "builder_vendor"},
+                {"family": "grok", "seat": "grok", "vendor": "xai", "model": "grok-native",
+                 "reason": "grok capped", "code": "capped"}]
+
+
+def route(reviewers, skipped=(), mode="default"):
+    return json.dumps([{"role": "review", "mode": mode, "reason": "r", "builder_vendor": "google",
+                        "reviewers": list(reviewers), "skipped": list(skipped)}])
+
+
+class QuotaFallback(unittest.TestCase):
+    """Option A: on an agy quota error only, one call to one fallback seat with the same blind prompt."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.bin = os.path.join(self.d, "bin")
+        os.mkdir(self.bin)
+        for name in ("agy", "claude", "codex", "cursor-agent", "grok", "seat-usage"):
+            self.cli(name)
+        self.log = os.path.join(self.d, "log.jsonl")
+        with open(self.log, "w") as f:
+            for r in ROWS:
+                f.write(json.dumps(r) + "\n")
+        self.env = {"PATH": self.bin + ":/usr/bin:/bin", "FAKE_CLI_DIR": self.d, "HITL_SCORECARD_LOG": self.log,
+                    "POTETO_RUBRIC": RUBRIC, "HOME": self.d}
+        self.set("agy", out=QUOTA_ERR, rc=3)
+        self.set("claude", out=GOOD)
+        self.set("codex", out=GOOD)
+
+    def cli(self, name):
+        path = os.path.join(self.bin, name)
+        with open(path, "w") as f:
+            f.write(FALLBACK_CLI)
+        os.chmod(path, 0o755)
+
+    def set(self, name, out=None, rc=None, sleep=None):
+        for k, v in (("out", out), ("rc", rc), ("sleep", sleep)):
+            if v is not None:
+                with open(os.path.join(self.d, f"{k}-{name}"), "w") as f:
+                    f.write(str(v))
+
+    def calls(self, name=None):
+        path = os.path.join(self.d, "calls.jsonl")
+        if not os.path.exists(path):
+            return []
+        with open(path) as f:
+            rows = [json.loads(line) for line in f]
+        return [r for r in rows if name is None or r["name"] == name]
+
+    def card(self):
+        p = subprocess.run([sys.executable, TOOL, "card", "d1"], capture_output=True, text=True, env=self.env)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout)
+
+    def test_p1_quota_falls_back_to_the_routed_seat(self):
+        self.set("seat-usage", out=route([FABLE_ROW], GOOGLE_SKIPS))
+        out = self.card()
+        row = out["row"]
+        self.assertEqual(out["line"], "🥔 Poteto: B · Subtract Before You Add")
+        self.assertEqual((row["poteto_lean"], row["poteto_model"]), ("B", "fable"))
+        self.assertEqual(row["poteto_fallback_from"], "gemini-4-neon-low")
+        self.assertEqual(row["poteto_fallback_pick"], "route")
+        self.assertIn("RESOURCE_EXHAUSTED", row["poteto_primary_reason"])
+        self.assertEqual((len(self.calls("agy")), len(self.calls("claude"))), (1, 1))
+        (su,) = self.calls("seat-usage")
+        self.assertEqual(su["argv"], ["--route", "review", "--builder-vendor", "google", "--json"])
+        self.assertNotEqual(os.path.realpath(su["cwd"]), os.path.realpath(self.d))
+        (c,) = self.calls("claude")
+        self.assertEqual(c["argv"][:3], ["-p", "--model", "fable"])
+        self.assertEqual(c["argv"][c["argv"].index("--tools") + 1], "")
+        self.assertEqual(c["argv"][c["argv"].index("--permission-mode") + 1], "dontAsk")
+        self.assertEqual(c["argv"][c["argv"].index("--output-format") + 1], "text")
+        self.assertEqual(os.listdir(c["cwd"]) if os.path.isdir(c["cwd"]) else [], [])
+        self.assertIn("Hide dupes now", c["stdin"])
+        self.assertNotIn("bot_lean", c["stdin"])
+
+    def test_p2_stale_readings_only_use_the_fixed_fable_seat(self):
+        stale = [{"family": "astra", "seat": "chatgpt", "vendor": "openai", "model": "gpt-6.3-astra",
+                  "reason": "Codex reading 40m old", "code": "stale"},
+                 {"family": "fable", "seat": "claude", "vendor": "anthropic", "model": "fable",
+                  "reason": "claude read_state rate_limited", "code": "read_state:rate_limited"}]
+        self.set("seat-usage", out=route([], GOOGLE_SKIPS + stale))
+        row = self.card()["row"]
+        self.assertEqual((row["poteto_lean"], row["poteto_model"]), ("B", "fable"))
+        self.assertEqual(row["poteto_fallback_pick"], "fixed-stale")
+        (c,) = self.calls("claude")
+        self.assertEqual(c["argv"][:3], ["-p", "--model", "fable"])
+
+    def test_p2b_fable_without_room_blocks_the_fixed_seat(self):
+        skips = [{"family": "astra", "seat": "chatgpt", "vendor": "openai", "model": "gpt-6.3-astra",
+                  "reason": "Codex reading 40m old", "code": "stale"},
+                 {"family": "fable", "seat": "claude", "vendor": "anthropic", "model": "fable",
+                  "reason": "near hard cap", "code": "near_cap"}]
+        self.set("seat-usage", out=route([], skips))
+        row = self.card()["row"]
+        self.assertEqual(row["poteto_lean"], "unavailable")
+        self.assertIn("poteto_fallback_reason", row)
+        self.assertEqual(self.calls("claude"), [])
+
+    def test_p3_fallback_failure_keeps_the_primary_reason(self):
+        self.set("seat-usage", out=route([FABLE_ROW]))
+        for out, rc in ((QUOTA_ERR, 1), ("not json", 0)):
+            with self.subTest(out=out[:20]):
+                self.set("claude", out=out, rc=rc)
+                open(os.path.join(self.d, "calls.jsonl"), "w").close()
+                res = self.card()
+                row = res["row"]
+                self.assertEqual(row["poteto_lean"], "unavailable")
+                self.assertIn("RESOURCE_EXHAUSTED", row["poteto_reason"])
+                self.assertTrue(row.get("poteto_fallback_reason"), row)
+                self.assertTrue(res["line"].startswith("🥔 Poteto: unavailable"))
+                self.assertEqual((len(self.calls("agy")), len(self.calls("claude"))), (1, 1))
+
+    def test_p4_cursor_grok_or_opus_route_seat_is_never_called(self):
+        hard = [{"family": "astra", "seat": "chatgpt", "vendor": "openai", "model": "gpt-6.3-astra",
+                 "reason": "codex capped", "code": "capped"}]
+        for seat in ({"seat": "cursor", "family": "fable", "vendor": "anthropic", "model": "fable",
+                      "runner": ["cursor-agent", "--model", "fable"]},
+                     {"seat": "cursor", "family": "grok", "vendor": "xai", "model": "grok",
+                      "runner": ["cursor-agent", "--model", "grok"]},
+                     {"seat": "grok", "family": "grok", "vendor": "xai", "model": "grok-native",
+                      "runner": ["grok", "--model", "grok-native"]},
+                     {"seat": "claude", "family": "opus", "vendor": "anthropic", "model": "claude-opus-5-5",
+                      "runner": ["claude", "-p", "--model", "claude-opus-5-5"]}):
+            with self.subTest(seat=seat["runner"]):
+                open(os.path.join(self.d, "calls.jsonl"), "w").close()
+                self.set("seat-usage", out=route([dict(seat, role="voter")], hard))
+                row = self.card()["row"]
+                self.assertEqual(row["poteto_lean"], "unavailable")
+                self.assertIn("RESOURCE_EXHAUSTED", row["poteto_reason"])
+                self.assertEqual([c["name"] for c in self.calls()], ["agy", "seat-usage"])
+
+    def test_p5_timeout_never_falls_back(self):
+        self.set("agy", out=GOOD, rc=0, sleep=3)
+        self.env["POTETO_JUDGE_TIMEOUT"] = "1"
+        self.set("seat-usage", out=route([FABLE_ROW]))
+        row = self.card()["row"]
+        self.assertEqual(row["poteto_reason"], "timeout")
+        self.assertEqual([c["name"] for c in self.calls()], ["agy"])
+
+    def test_p6_custom_judge_cmd_quota_never_falls_back(self):
+        cmd, _ = stub(self.d, QUOTA_ERR.replace("\n", "\\n"), rc=3, count=os.path.join(self.d, "custom"))
+        self.env["POTETO_JUDGE_CMD"] = cmd
+        self.set("seat-usage", out=route([FABLE_ROW]))
+        row = self.card()["row"]
+        self.assertEqual(row["poteto_lean"], "unavailable")
+        self.assertNotIn("poteto_fallback_reason", row)
+        with open(os.path.join(self.d, "custom")) as f:
+            self.assertEqual(len(f.read().split()), 1)
+        self.assertEqual(self.calls(), [])
+
+    def test_p7_no_agy_never_falls_back(self):
+        os.remove(os.path.join(self.bin, "agy"))
+        self.set("seat-usage", out=route([FABLE_ROW]))
+        row = self.card()["row"]
+        self.assertEqual((row["poteto_lean"], row["poteto_reason"]), ("unavailable", "agy not on PATH"))
+        self.assertEqual(self.calls(), [])
+
+    def test_p8_agy_answer_needs_no_route_and_no_fallback(self):
+        self.set("agy", out=GOOD, rc=0)
+        self.set("seat-usage", out=route([FABLE_ROW]))
+        row = self.card()["row"]
+        self.assertEqual((row["poteto_lean"], row["poteto_model"]), ("B", "gemini-4-neon-low"))
+        self.assertNotIn("poteto_fallback_from", row)
+        self.assertEqual([c["name"] for c in self.calls()], ["agy"])
+
+
 if __name__ == "__main__":
     unittest.main()
