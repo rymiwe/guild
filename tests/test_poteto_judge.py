@@ -48,6 +48,16 @@ def stub(d, out, rc=0, sleep=0, name="stub.sh", count=None):
     return path, seen
 
 
+def seq_stub(d, steps, count):
+    """A judge command whose n-th call sleeps and prints steps[n-1] = (sleep_s, output)."""
+    path = os.path.join(d, "seq.sh")
+    arms = "".join(f"  {i}) sleep {sl}; printf '%s' '{out}';;\n" for i, (sl, out) in enumerate(steps, 1))
+    with open(path, "w") as f:
+        f.write(f"#!/bin/sh\ncat > /dev/null\necho x >> {count}\nn=$(wc -l < {count})\ncase $n in\n{arms}esac\n")
+    os.chmod(path, 0o755)
+    return path
+
+
 def run(stub_out, stub_rc=0, sleep=0, timeout="5", did="d1", extra_env=None):
     d = tempfile.mkdtemp()
     log = os.path.join(d, "log.jsonl")
@@ -257,6 +267,36 @@ class Seat(unittest.TestCase):
         with open(calls) as f:
             self.assertEqual(len(f.read().split()), 2)
 
+    def test_t1_timeout_then_success_is_one_retry_with_a_fresh_budget(self):
+        d = tempfile.mkdtemp()
+        calls = os.path.join(d, "calls")
+        cmd = seq_stub(d, [(3, GOOD), (0, GOOD)], calls)
+        p, _, _, _ = run("unused", timeout="1", extra_env={"POTETO_JUDGE_CMD": cmd})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        out = json.loads(p.stdout)
+        self.assertEqual(out["line"], "🥔 Poteto: B · Subtract Before You Add")
+        self.assertEqual(out["row"]["poteto_attempts"], 2)
+        with open(calls) as f:
+            self.assertEqual(len(f.read().split()), 2)
+
+    def test_t2_two_timeouts_are_unavailable_after_exactly_two_calls(self):
+        d = tempfile.mkdtemp()
+        calls = os.path.join(d, "calls")
+        cmd = seq_stub(d, [(3, GOOD), (3, GOOD)], calls)
+        p, _, _, _ = run("unused", timeout="1", extra_env={"POTETO_JUDGE_CMD": cmd})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        out = json.loads(p.stdout)
+        self.assertEqual(out["row"]["poteto_lean"], "unavailable")
+        self.assertEqual(out["row"]["poteto_reason"], "timeout")
+        self.assertEqual(out["row"]["poteto_attempts"], 2)
+        self.assertTrue(out["line"].startswith("🥔 Poteto: unavailable"))
+        with open(calls) as f:
+            self.assertEqual(len(f.read().split()), 2)
+
+    def test_single_attempt_rows_carry_no_attempts_field(self):
+        p, _, _, _ = run(GOOD)
+        self.assertNotIn("poteto_attempts", json.loads(p.stdout)["row"])
+
     def test_quota_429_is_not_retried(self):
         """Paul guild#96 R1: a quota error cannot succeed on retry, so exactly 1 agy call."""
         d = tempfile.mkdtemp()
@@ -420,9 +460,17 @@ FALLBACK_CLI = """#!/usr/bin/env python3
 import json, os, sys, time
 d = os.environ["FAKE_CLI_DIR"]
 name = os.path.basename(sys.argv[0])
+calls_path = os.path.join(d, "calls.jsonl")
+nth = 1
+if os.path.exists(calls_path):
+    nth += sum(1 for line in open(calls_path) if json.loads(line)["name"] == name)
 def read(k, default):
-    p = os.path.join(d, k + "-" + name)
-    return open(p).read() if os.path.exists(p) else default
+    # out-<name>-<n>, sleep-<name>-<n>, rc-<name>-<n> script the n-th call; the plain file is the default.
+    for suffix in ("-" + str(nth), ""):
+        p = os.path.join(d, k + "-" + name + suffix)
+        if os.path.exists(p):
+            return open(p).read()
+    return default
 rec = {"name": name, "argv": sys.argv[1:], "cwd": os.getcwd(), "stdin": sys.stdin.read()}
 with open(os.path.join(d, "calls.jsonl"), "a") as f:
     f.write(json.dumps(rec) + "\\n")
@@ -472,10 +520,11 @@ class QuotaFallback(unittest.TestCase):
             f.write(FALLBACK_CLI)
         os.chmod(path, 0o755)
 
-    def set(self, name, out=None, rc=None, sleep=None):
+    def set(self, name, out=None, rc=None, sleep=None, call=None):
+        """call=n scripts only the n-th call of that CLI; without it the setting is the default."""
         for k, v in (("out", out), ("rc", rc), ("sleep", sleep)):
             if v is not None:
-                with open(os.path.join(self.d, f"{k}-{name}"), "w") as f:
+                with open(os.path.join(self.d, f"{k}-{name}" + (f"-{call}" if call else "")), "w") as f:
                     f.write(str(v))
 
     def calls(self, name=None):
@@ -657,7 +706,8 @@ class QuotaFallback(unittest.TestCase):
         self.set("seat-usage", out=route([FABLE_ROW]))
         row = self.card()["row"]
         self.assertEqual(row["poteto_reason"], "timeout")
-        self.assertEqual([c["name"] for c in self.calls()], ["agy"])
+        # The timeout retry is a second agy call; a timeout still never reaches seat-usage or a fallback seat.
+        self.assertEqual([c["name"] for c in self.calls()], ["agy", "agy"])
 
     def test_p6_custom_judge_cmd_quota_never_falls_back(self):
         cmd, _ = stub(self.d, QUOTA_ERR.replace("\n", "\\n"), rc=3, count=os.path.join(self.d, "custom"))
@@ -684,6 +734,34 @@ class QuotaFallback(unittest.TestCase):
         self.assertEqual((row["poteto_lean"], row["poteto_model"]), ("B", "gemini-4-neon-low"))
         self.assertNotIn("poteto_fallback_from", row)
         self.assertEqual([c["name"] for c in self.calls()], ["agy"])
+
+
+    def test_t4_timeout_then_quota_runs_the_one_fallback(self):
+        """A timeout, then a quota error on the retry: the retry counts as attempt 2, then #207's one fallback."""
+        self.env["POTETO_JUDGE_TIMEOUT"] = "1"
+        self.set("agy", out=GOOD, rc=0, sleep=3, call=1)
+        self.set("agy", out=QUOTA_ERR, rc=3, sleep=0, call=2)
+        self.set("seat-usage", out=route([FABLE_ROW], GOOGLE_SKIPS))
+        row = self.card()["row"]
+        self.assertEqual((row["poteto_lean"], row["poteto_model"]), ("B", "fable"))
+        self.assertEqual(row["poteto_attempts"], 2)
+        self.assertEqual(row["poteto_fallback_from"], "gemini-4-neon-low")
+        self.assertIn("RESOURCE_EXHAUSTED", row["poteto_primary_reason"])
+        self.assertEqual((len(self.calls("agy")), len(self.calls("claude"))), (2, 1))
+
+    def test_t3_quota_is_not_retried_by_the_timeout_path(self):
+        self.set("seat-usage", out=route([FABLE_ROW], GOOGLE_SKIPS))
+        row = self.card()["row"]
+        self.assertNotIn("poteto_attempts", row)
+        self.assertEqual((len(self.calls("agy")), len(self.calls("claude"))), (1, 1))
+
+    def test_t5_transient_retry_adds_no_timeout_retry(self):
+        self.set("agy", out="SERVICE_UNAVAILABLE (code 503)", rc=1)
+        self.set("seat-usage", out=route([FABLE_ROW]))
+        row = self.card()["row"]
+        self.assertEqual(row["poteto_lean"], "unavailable")
+        self.assertNotIn("poteto_attempts", row)
+        self.assertEqual([c["name"] for c in self.calls()], ["agy", "agy"])
 
 
 if __name__ == "__main__":

@@ -39,13 +39,14 @@ share, ...) is "unavailable (never-gated action)". It never creates a gate.
 Seat: Gemini gemini-4-neon-low through agy (another family from the bots and
 from Jev, not Opus). Never metered Cursor. Budget $POTETO_JUDGE_TIMEOUT seconds
 (default 20) for the call and at most one retry inside it, for transient errors
-only (5xx, UNAVAILABLE, DEADLINE_EXCEEDED, connection). A quota error (429 /
-RESOURCE_EXHAUSTED), a timeout, bad JSON, auth or an unknown failure is never
-retried.
+only (5xx, UNAVAILABLE, DEADLINE_EXCEEDED, connection). A timeout gets exactly one
+more attempt with a fresh budget (the row then carries poteto_attempts: 2, whatever
+the outcome). A quota error (429 / RESOURCE_EXHAUSTED), bad JSON, auth or an unknown
+failure is never retried.
 
 Fallback, on an agy quota error only (never on timeout, bad JSON, auth, a
-missing agy, or with $POTETO_JUDGE_CMD set): one call to one other seat, with the
-same blind prompt and the same checks, in its own 20 s budget. The seat is
+missing agy, or with $POTETO_JUDGE_CMD set; a quota error on the timeout retry
+counts): one call to one other seat, with the same blind prompt and the same checks, in its own 20 s budget. The seat is
 `seat-usage --route review --builder-vendor google --json`'s reviewer, asked
 from an empty dir, when judge-ask can launch it, its vendor is not google, xai
 or cursor, and it is not Opus (pick "route"). When the route seats nobody and
@@ -252,6 +253,18 @@ def ask(prompt: str, budget: float, cmd: str | None = None) -> dict:
         return ask_once(prompt, left, cmd)
 
 
+def ask_card(prompt: str, budget: float, tries: list) -> dict:
+    """The card's judge call: ask(), and when it times out, exactly one more ask() with a fresh budget.
+    TRIES gets one item per attempt, so the caller can log poteto_attempts. Only the card path retries
+    a timeout: judge-ask also calls ask(), with a 150 s budget that a second attempt would double."""
+    tries.append(1)
+    try:
+        return ask(prompt, budget)
+    except subprocess.TimeoutExpired:
+        tries.append(2)
+        return ask(prompt, budget)
+
+
 def stale_code(code: str) -> bool:
     return code in ("stale", "unknown") or code.startswith("read_state:")
 
@@ -348,11 +361,12 @@ def judge_card(did: str) -> dict | None:
            "poteto_model": "custom" if custom else DEFAULT_MODEL}
     text_line, cand = "🤖 Automate: unavailable (no answer)", None
     fb = {}  # set once agy hit its quota and the fallback seat runs
+    tries = []  # one item per judge attempt; two when the first one timed out
     t0 = time.monotonic()
     prompt = prompt_for(packet, text)
     try:
         try:
-            a = ask(prompt, float(os.environ.get("POTETO_JUDGE_TIMEOUT") or DEFAULT_TIMEOUT))
+            a = ask_card(prompt, float(os.environ.get("POTETO_JUDGE_TIMEOUT") or DEFAULT_TIMEOUT), tries)
         except QuotaError as e:
             if custom:
                 raise
@@ -392,6 +406,8 @@ def judge_card(did: str) -> dict | None:
         if "auto_state" not in row:
             row.update(auto_state="unavailable", auto_reason=reason)
         line = f"🥔 Poteto: unavailable ({reason})"
+    if len(tries) > 1:
+        row["poteto_attempts"] = len(tries)
     row["poteto_latency_s"] = round(time.monotonic() - t0, 1)
     return {"line": line, "text": text_line, "row": row, "candidate": cand}
 
