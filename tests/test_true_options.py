@@ -134,6 +134,44 @@ class TrueOptions(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("true-check exit 2", err)
 
+    def signal_of(self, opts, blocks):
+        self.rows({"stage": "pending", "options": opts, "true": blocks})
+        rc, out, err = self.run_opts()
+        self.assertEqual(rc, 0, err)
+        return out
+
+    def test_t1_pr29_shape_carries_no_signal(self):
+        merge = {"action": "merge", "repo": "rymiwe/guild", "evidence": ["docs/a.md"]}
+        out = self.signal_of({"A": "Fix, then merge", "B": "Merge as is", "C": "Skip"},
+                             {"A": merge, "B": merge, "C": NONE})
+        self.assertEqual(out["line"], "🤖 TRUE · A ? no patch yet · B ? no patch yet · C no action")
+        self.assertIs(out["signal"], False)
+
+    def test_t2_unknown_action_names_carry_no_signal(self):
+        out = self.signal_of({"A": "Build it", "B": "Wait"}, {"A": {"action": "build", "object": {"count": 1}}})
+        self.assertEqual(out["line"], "🤖 TRUE · A ? no action type · B ? no action type\n"
+                                      "↳ A unknown action 'build'")
+        self.assertIs(out["signal"], False)
+
+    def test_t3_never_gated_lock_is_signal(self):
+        out = self.signal_of({"A": "Delete the watch", "B": "Keep it"},
+                             {"A": {"action": "delete", "evidence": ["docs/a.md"],
+                                    "object": {"kind": "routine", "count": 1, "undo": "recreate it"}},
+                              "B": NONE})
+        self.assertTrue(out["line"].startswith("🤖 TRUE · A 🔒 delete:"), out["line"])
+        self.assertIs(out["signal"], True)
+
+    def test_t4_letter_cells_are_signal(self):
+        out = self.signal_of({"A": "Audit one", "B": "Skip"}, {"A": handoff(1), "B": NONE})
+        self.assertTrue(out["line"].startswith("🤖 TRUE · A T✓ R✓ U✓"), out["line"])
+        self.assertIs(out["signal"], True)
+
+    def test_t5_one_letter_cell_beside_no_patch_is_signal(self):
+        merge = {"action": "merge", "repo": "rymiwe/guild", "evidence": ["docs/a.md"]}
+        out = self.signal_of({"A": "Audit one", "B": "Merge"}, {"A": handoff(1), "B": merge})
+        self.assertIn("· B ? no patch yet", out["line"])
+        self.assertIs(out["signal"], True)
+
     def test_unknown_decision_exits_1(self):
         self.rows({"stage": "pending", "options": {"A": "x"}})
         rc, _, err = self.run_opts("nope")
