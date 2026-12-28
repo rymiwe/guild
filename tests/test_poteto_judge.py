@@ -686,5 +686,30 @@ class QuotaFallback(unittest.TestCase):
         self.assertEqual([c["name"] for c in self.calls()], ["agy"])
 
 
+    def test_p9_invalid_fallback_answer_never_keeps_fallback_automation_fields(self):
+        # merge-gate r8: a fallback answer with a valid automate block but a bad lean or
+        # principle must not leave the fallback's automation fields on a row still
+        # attributed to gemini-4-neon-low.
+        self.set("seat-usage", out=route([FABLE_ROW], GOOGLE_SKIPS))
+        auto = '"automate": "rule", "rule_kind": "check", "rule": "lint it", "automate_why": "cheap"'
+        for bad in ('{"lean": "Z", "principle": "Subtract Before You Add", "why": "x", ' + auto + '}',
+                    '{"lean": "B", "principle": "Not In Rubric", "why": "x", ' + auto + '}'):
+            with self.subTest(answer=bad[:12]):
+                open(os.path.join(self.d, "calls.jsonl"), "w").close()
+                self.set("claude", out=bad)
+                out = self.card()
+                row = out["row"]
+                self.assertEqual(row["poteto_lean"], "unavailable")
+                self.assertEqual((len(self.calls("agy")), len(self.calls("claude"))), (1, 1))
+                if row["poteto_model"] == "gemini-4-neon-low":
+                    self.assertNotEqual(row.get("auto_state"), "rule", row)
+                    self.assertNotIn("auto_rule", row)
+                    self.assertIsNone(out["candidate"], out)
+                    self.assertNotIn("lint it", out["text"])
+                else:
+                    self.assertEqual(row["poteto_model"], "fable")
+                    self.assertEqual(row.get("poteto_fallback_from"), "gemini-4-neon-low")
+
+
 if __name__ == "__main__":
     unittest.main()

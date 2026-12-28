@@ -358,8 +358,9 @@ def judge_card(did: str) -> dict | None:
                 raise
             fb["primary"] = str(e)[:80]
             a = ask_fallback(prompt, tc, fb)
-        af, text_line, cand = automate(a, packet, did, gated)
-        row.update(af)
+        if not fb:  # a fallback answer is judged below, only once its lean and principle validate
+            af, text_line, cand = automate(a, packet, did, gated)
+            row.update(af)
         lean, principle = a.get("lean"), a.get("principle")
         if lean is None:
             row.update(poteto_lean=None, poteto_why=str(a.get("why") or "")[:120])
@@ -374,6 +375,8 @@ def judge_card(did: str) -> dict | None:
                        poteto_conf=conf if isinstance(conf, (int, float)) and not isinstance(conf, bool) else None)
             line = f"🥔 Poteto: {lean} · {principle}"
         if fb:
+            af, text_line, cand = automate(a, packet, did, gated)
+            row.update(af)
             row.update(poteto_model=fb["model"], poteto_fallback_from=DEFAULT_MODEL,
                        poteto_primary_reason=fb["primary"], poteto_fallback_pick=fb["pick"])
     except subprocess.TimeoutExpired:
