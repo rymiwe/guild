@@ -24,7 +24,7 @@ outward, and whether it needs a gate-ledger row:
           skill-edit, local-op (ordinary local work such as starting a daemon;
           need a row)
 Never gated (NEVER_GATED): send, purchase, delete, account-change, booking,
-phishing.
+phishing, system-change.
 They hold with "never gated: <action> always goes to Ryan" before any letter
 or model call, even when a ledger row lists them. A ledger row that lists one
 is refused for every action. Any other action holds as unknown.
@@ -413,7 +413,7 @@ ACTION_TYPES = {
     "skill-edit":     {"kind": "nodiff", "outward": False, "needs_row": True,  "count": 1, "lines": 20},
     "local-op":       {"kind": "nodiff", "outward": False, "needs_row": True,  "count": 1},
 }
-NEVER_GATED = ("send", "purchase", "delete", "account-change", "booking", "phishing")
+NEVER_GATED = ("send", "purchase", "delete", "account-change", "booking", "phishing", "system-change")
 # pstack principle names; a P fail must name one.
 PRINCIPLE_NAMES = (
     "principle-attack-the-premise", "principle-boundary-discipline", "principle-build-the-lever",

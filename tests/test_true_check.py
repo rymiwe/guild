@@ -768,6 +768,10 @@ class Gaps(Base):
         rc, out, _ = self.run_eval(subject(action="phishing", repo="rymiwe/guild"))
         self.assertEqual((rc, out["allow_reason"], self.calls()), (11, "never gated: phishing always goes to Ryan", 0))
 
+    def test_system_change_is_never_gated_by_name(self):
+        rc, out, _ = self.run_eval(subject(action="system-change", repo="rymiwe/guild"))
+        self.assertEqual((rc, out["allow_reason"], self.calls()), (11, "never gated: system-change always goes to Ryan", 0))
+
     def test_jev_is_log_only(self):
         (self.tmp / "shadow.json").write_text(json.dumps({"id": "j", "answers": {"E": {"choice": "fail", "confidence": 1}}}))
         rc, out, _ = self.run_eval(subject())
