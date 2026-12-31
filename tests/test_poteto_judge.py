@@ -213,6 +213,13 @@ class Shared(unittest.TestCase):
         row = json.loads(p.stdout)["row"]
         self.assertEqual((row["auto_state"], row["auto_reason"]), ("unavailable", "never-gated action"))
 
+    def test_system_change_rule_is_never_gated(self):
+        # "system-change" reaches the backstop only through true-check's NEVER_GATED.
+        p, _, _, _ = run('{"lean": "A", "principle": "Build the Lever", "why": "x", "automate": "rule", '
+                         '"rule_kind": "policy", "rule": "Restart the service after a system-change window"}')
+        row = json.loads(p.stdout)["row"]
+        self.assertEqual((row["auto_state"], row["auto_reason"]), ("unavailable", "never-gated action"))
+
     def test_shared_call_true_check_reads_only_e_and_p(self):
         """One request carries true-check's E/P questions and the poteto question. The same
         answer gives true-check its letters (poteto keys ignored) and poteto-judge its lean."""
